@@ -133,7 +133,17 @@ PatchUsbIds(PDEVICE_OBJECT devObj)
     NTSTATUS status;
 
     /* --- HardwareIDs: randomise REV_ (4 hex digits) --- */
-    IoGetDeviceProperty(devObj, DevicePropertyHardwareID, 0, NULL, &bufLen);
+    /* FIX [44]: IoGetDeviceProperty requires a PDO.  The PnP notification can
+     * hand us a non-PDO device object (e.g. an FDO/filter in the stack), in
+     * which case this probe returns nothing with bufLen == 0.  The status was
+     * previously discarded, so that skip -- and every property patch below it,
+     * which share the same legacy IoGetDeviceProperty pattern -- was silent.
+     * Log it.  (Resolving the true PDO from the device stack is deferred.) */
+    status = IoGetDeviceProperty(devObj, DevicePropertyHardwareID, 0, NULL, &bufLen);
+    if (bufLen == 0)
+        DbgPrint("[HwidSpoofer] USB: HardwareID probe returned no data "
+                 "(status 0x%08X); device object may not be a PDO -- skipping\n",
+                 status);
     if (bufLen > 0 && bufLen <= 4096) {
         PWCHAR buf = (PWCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, bufLen, 'bsuH');
         if (buf) {

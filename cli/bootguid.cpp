@@ -77,15 +77,19 @@ static std::vector<std::wstring> ParseBcdGuids(const std::wstring& out) {
         if (s == std::wstring::npos) continue;
         line = line.substr(s);
 
-        if (line.find(L"identifier") != 0) continue;
-
+        // FIX [66]: do not key on the localized "identifier" label. bcdedit
+        // localizes that label, so on non-English Windows no line started with
+        // it and nothing matched. Instead scan every brace token on the line
+        // for a raw GUID, regardless of the preceding word.
         size_t ob = line.find(L'{');
-        size_t cb = line.find(L'}', ob);
-        if (ob == std::wstring::npos || cb == std::wstring::npos) continue;
-
-        std::wstring guid = line.substr(ob, cb - ob + 1);
-        if (IsRawGuid(guid))
-            result.push_back(guid);
+        while (ob != std::wstring::npos) {
+            size_t cb = line.find(L'}', ob);
+            if (cb == std::wstring::npos) break;
+            std::wstring guid = line.substr(ob, cb - ob + 1);
+            if (IsRawGuid(guid))
+                result.push_back(guid);
+            ob = line.find(L'{', cb + 1);
+        }
     }
     return result;
 }

@@ -188,6 +188,13 @@ VOID PatchSmbiosBuffer(PVOID Buffer, ULONG BufferLen)
                 *(PUSHORT)(cur + 0x0D) = (USHORT)((g_Seeds.CpuStepping % 3) + 1); /* 1-3 slots */
             }
             break;
+
+        case 17: /* Memory Device: Serial Number string index @ 0x18 */
+            /* was: type 17 not handled, so the per-DIMM serial number (a strong
+               fingerprint) passed through unmodified; replace it with a
+               seed-derived value like the other serial-bearing structures. */
+            if (fixedLen > 0x18) SmbiosReplaceString(strings, end, cur[0x18], boardSerial);
+            break;
         }
 
         /* Advance past strings: scan for double-null terminator */

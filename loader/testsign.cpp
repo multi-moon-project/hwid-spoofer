@@ -4,12 +4,16 @@
 #include <shellapi.h>
 
 static bool RunBcdedit(const wchar_t* args) {
+    // Invoke bcdedit.exe directly. Going through cmd.exe without a "/c" prefix
+    // makes cmd ignore the command tail and exit 0, so the BCD flag was never
+    // actually changed yet success was reported (silent no-op on the critical
+    // driver-loading path).
     wchar_t cmd[256];
-    swprintf_s(cmd, L"bcdedit /set testsigning %s", args);
+    swprintf_s(cmd, L"/set testsigning %s", args);
 
     SHELLEXECUTEINFOW sei = { sizeof(sei) };
     sei.lpVerb = L"runas";
-    sei.lpFile = L"cmd.exe";
+    sei.lpFile = L"bcdedit.exe";
     sei.lpParameters = cmd;
     sei.nShow = SW_HIDE;
     sei.fMask = SEE_MASK_NOCLOSEPROCESS;

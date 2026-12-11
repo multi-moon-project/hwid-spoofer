@@ -33,13 +33,26 @@ function Export-IdentitySnapshot {
         }
     }
 
+    # Fix [37]: capture the DigitalProductId / DigitalProductId4 blobs (byte[])
+    # BEFORE Set-RegistryIdentity randomizes them. Stored as Base64 so they
+    # survive JSON round-tripping; restored as -Type Binary in Import.
+    $dpidPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    $dpid  = (Get-ItemProperty -Path $dpidPath -Name 'DigitalProductId'  -ErrorAction SilentlyContinue).DigitalProductId
+    $dpid4 = (Get-ItemProperty -Path $dpidPath -Name 'DigitalProductId4' -ErrorAction SilentlyContinue).DigitalProductId4
+
     $snap = [PSCustomObject]@{
         Timestamp     = (Get-Date -Format 'o')
         MachineGuid   = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Cryptography'                                              -Name 'MachineGuid'    -ErrorAction SilentlyContinue).MachineGuid
         HwProfileGuid = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\IDConfigDB\Hardware Profiles\0001'            -Name 'HwProfileGuid'  -ErrorAction SilentlyContinue).HwProfileGuid
         ProductId     = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'                                  -Name 'ProductId'      -ErrorAction SilentlyContinue).ProductId
         InstallDate   = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'                                  -Name 'InstallDate'    -ErrorAction SilentlyContinue).InstallDate
+        # Fix [59]: InstallTime (QWord) is spoofed too; capture it alongside InstallDate.
+        InstallTime   = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'                                  -Name 'InstallTime'    -ErrorAction SilentlyContinue).InstallTime
         SQMMachineId  = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\SQMClient'                                                  -Name 'MachineId'      -ErrorAction SilentlyContinue).MachineId
+        # Fix [58]: record the original computer name so the spoofed rename can be reverted.
+        ComputerName  = $env:COMPUTERNAME
+        DigitalProductId  = if ($dpid)  { [Convert]::ToBase64String([byte[]]$dpid) }  else { $null }
+        DigitalProductId4 = if ($dpid4) { [Convert]::ToBase64String([byte[]]$dpid4) } else { $null }
         MacAddresses  = $macs
     }
 
@@ -95,6 +108,23 @@ function Import-IdentitySnapshot {
         Write-Host "    InstallDate       -> $($snap.InstallDate)"
     }
 
+    # Fix [59]: restore InstallTime (QWord) alongside InstallDate.
+    if ($snap.InstallTime) {
+        Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name 'InstallTime' -Value ([long]$snap.InstallTime) -Type QWord -Force
+        Write-Host "    InstallTime       -> $($snap.InstallTime)"
+    }
+
+    # Fix [37]: restore the DigitalProductId / DigitalProductId4 blobs (Base64 -> byte[]) as Binary.
+    $dpidPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    if ($snap.DigitalProductId) {
+        Set-ItemProperty -Path $dpidPath -Name 'DigitalProductId' -Value ([Convert]::FromBase64String($snap.DigitalProductId)) -Type Binary -Force
+        Write-Host "    DigitalProductId  -> restored"
+    }
+    if ($snap.DigitalProductId4) {
+        Set-ItemProperty -Path $dpidPath -Name 'DigitalProductId4' -Value ([Convert]::FromBase64String($snap.DigitalProductId4)) -Type Binary -Force
+        Write-Host "    DigitalProductId4 -> restored"
+    }
+
     if ($snap.SQMMachineId) {
         $sqmPath = 'HKLM:\SOFTWARE\Microsoft\SQMClient'
         if (-not (Test-Path $sqmPath)) { New-Item -Path $sqmPath -Force | Out-Null }
@@ -131,6 +161,19 @@ function Import-IdentitySnapshot {
                     Write-Host "    [$($adapter.Name)] MAC written but adapter reset failed: $_" -ForegroundColor Yellow
                 }
             }
+        }
+    }
+
+    # Fix [58]: restore the original computer name (the spoof renames it via
+    # ComputerName.ps1 but previously never restored it). Takes effect on reboot.
+    # Note: machine SID restore is intentionally out of scope here -- Set-MachineSid
+    # randomizes the SAM SID and reverting it requires an offline/SYSTEM SAM edit.
+    if ($snap.ComputerName -and $snap.ComputerName -ne $env:COMPUTERNAME) {
+        try {
+            Rename-Computer -NewName $snap.ComputerName -Force -ErrorAction Stop
+            Write-Host "    ComputerName      -> $($snap.ComputerName) (takes effect after reboot)"
+        } catch {
+            Write-Host "    ComputerName restore failed: $_" -ForegroundColor Yellow
         }
     }
 

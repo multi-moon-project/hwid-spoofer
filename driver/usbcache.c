@@ -74,10 +74,18 @@ static BOOLEAN ProcessInstance(HANDLE classKey, PWCHAR instName,
         removed = (*(PULONG)kvi->Data & CONFIGFLAG_REMOVED) != 0;
 
     if (removed) {
-        ZwDeleteKey(key);
-        ZwClose(key);
-        DbgPrint("hwid-spoofer: usbcache deleted disconnected device key\n");
-        return TRUE;
+        /* An Enum instance key normally has subkeys, so ZwDeleteKey returns
+           STATUS_CANNOT_DELETE and the key persists.  Only request an
+           enumeration restart (return TRUE) when the delete actually
+           succeeded; otherwise fall through and randomize the HardwareID so
+           the caller's restart loop cannot spin forever on an undeletable key. */
+        NTSTATUS del = ZwDeleteKey(key);
+        if (NT_SUCCESS(del)) {
+            ZwClose(key);
+            DbgPrint("hwid-spoofer: usbcache deleted disconnected device key\n");
+            return TRUE;
+        }
+        DbgPrint("hwid-spoofer: usbcache delete failed 0x%08X, randomizing instead\n", del);
     }
 
     /* ---- Connected device: randomize hex runs in HardwareID ---- */
@@ -162,9 +170,13 @@ static VOID CleanEnumKey(HANDLE root)
         if (!NT_SUCCESS(ZwOpenKey(&classKey, KEY_READ | KEY_WRITE | DELETE, &cOa)))
             continue;
 
-        /* Restart inner loop from 0 after each deletion to handle index shift */
+        /* Restart inner loop from 0 after each deletion to handle index shift.
+           Safety net: cap the number of restarts so a key that reports
+           deletion yet never disappears can never hang the loop (and thus
+           DriverEntry) indefinitely. */
         BOOLEAN restart = TRUE;
-        while (restart) {
+        ULONG   guard   = 0;
+        while (restart && guard++ < 4096) {
             restart = FALSE;
             for (ULONG ii = 0; ; ii++) {
                 UCHAR  iBuf[sizeof(KEY_BASIC_INFORMATION) + 128 * sizeof(WCHAR)] = {0};

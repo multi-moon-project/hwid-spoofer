@@ -111,6 +111,25 @@ FindRaidUnitRegisterInterfaces(VOID)
 
 /* ---- hook --------------------------------------------------------------- */
 
+/*
+ * WideToAnsiField — convert a wide (UTF-16) seed string to a fixed-length
+ * ASCII field.  g_Seeds.BoardSerial is WCHAR; casting it to (PCHAR) and
+ * handing it to RtlStringCbCopyA made the copy stop at the first embedded
+ * NUL byte (the high byte of the first UTF-16 code unit), so only a single
+ * character (or nothing) was ever written.  This copies real ASCII bytes
+ * and zero-fills the remainder, capping at the field width.  Returns the
+ * number of ASCII chars produced.
+ */
+static ULONG
+WideToAnsiField(PCWSTR src, PCHAR dst, ULONG fieldLen)
+{
+    ULONG i;
+    RtlZeroMemory(dst, fieldLen);
+    for (i = 0; i < fieldLen && src[i]; i++)
+        dst[i] = (CHAR)(src[i] & 0x7F);
+    return i;
+}
+
 static VOID
 HookRaidUnitRegisterInterfaces(PVOID RaidUnit)
 {
@@ -122,9 +141,10 @@ HookRaidUnitRegisterInterfaces(PVOID RaidUnit)
         PUCHAR serialField = (PUCHAR)RaidUnit + g_SerialNumberOffset;
         /* Serial is a fixed-length ASCII field (up to 20 bytes in ATA) */
         CHAR   fakeSerial[20] = { 0 };
-        RtlStringCbCopyA(fakeSerial, sizeof(fakeSerial),
-                         (PCHAR)g_Seeds.BoardSerial); /* reuse BoardSerial seed */
-        RtlCopyMemory(serialField, fakeSerial, sizeof(fakeSerial));
+        /* FIX [21]: convert wide BoardSerial -> ASCII (reuse seed) before
+         * writing; only write when we produced at least one real char. */
+        if (WideToAnsiField(g_Seeds.BoardSerial, fakeSerial, sizeof(fakeSerial)))
+            RtlCopyMemory(serialField, fakeSerial, sizeof(fakeSerial));
     }
 }
 
@@ -152,8 +172,10 @@ PatchExistingRaidUnits(VOID)
                 MmIsAddressValid((PUCHAR)dev->DeviceExtension + g_SerialNumberOffset)) {
                 PUCHAR serialField = (PUCHAR)dev->DeviceExtension + g_SerialNumberOffset;
                 CHAR   fakeSerial[20] = { 0 };
-                RtlStringCbCopyA(fakeSerial, sizeof(fakeSerial), (PCHAR)g_Seeds.BoardSerial);
-                RtlCopyMemory(serialField, fakeSerial, sizeof(fakeSerial));
+                /* FIX [21]: convert wide BoardSerial -> ASCII before writing
+                 * (the (PCHAR) cast truncated it at the first NUL byte). */
+                if (WideToAnsiField(g_Seeds.BoardSerial, fakeSerial, sizeof(fakeSerial)))
+                    RtlCopyMemory(serialField, fakeSerial, sizeof(fakeSerial));
             }
             dev = dev->NextDevice;
         }

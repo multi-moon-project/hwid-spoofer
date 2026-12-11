@@ -13,9 +13,16 @@ function Clear-ExecutionHistory {
     & reg unload $mountPoint 2>$null | Out-Null
 
     if (Test-Path $amcachePath) {
-        # Stop all services known to hold Amcache.hve open
-        @('AeLookupSvc','PcaSvc','sysmain','DiagTrack') | ForEach-Object {
-            Stop-Service -Name $_ -Force -ErrorAction SilentlyContinue
+        # Stop all services known to hold Amcache.hve open.
+        # FIX [72]: remember which were actually running so we can restart
+        # exactly those (previous code only restarted PcaSvc/AeLookupSvc,
+        # leaving sysmain + DiagTrack stopped).
+        $svcToStop     = @('AeLookupSvc','PcaSvc','sysmain','DiagTrack')
+        $svcWasRunning = @()
+        foreach ($svcName in $svcToStop) {
+            $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+            if ($svc -and $svc.Status -eq 'Running') { $svcWasRunning += $svcName }
+            Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue
         }
         Start-Sleep -Milliseconds 1500
 
@@ -36,14 +43,35 @@ function Clear-ExecutionHistory {
                     Write-Host "    Purged: $sub"
                 }
             }
-            & reg unload $mountPoint 2>$null | Out-Null
-            Write-Host '    Amcache.hve purged'
+            # FIX [30]: the PS registry provider keeps hive handles open, so
+            # the unload fails (and the purge is not persisted) while success
+            # was printed unconditionally. Null out key references and force
+            # the GC to release the underlying handles, then retry the unload
+            # and verify $LASTEXITCODE instead of assuming success.
+            $full = $null; $psMountPoint = $null
+            [gc]::Collect(); [gc]::WaitForPendingFinalizers(); [gc]::Collect()
+
+            $unloaded = $false
+            for ($u = 0; $u -lt 5; $u++) {
+                & reg unload $mountPoint 2>$null | Out-Null
+                if ($LASTEXITCODE -eq 0) { $unloaded = $true; break }
+                [gc]::Collect(); [gc]::WaitForPendingFinalizers(); [gc]::Collect()
+                Start-Sleep -Milliseconds 1000
+            }
+            if ($unloaded) {
+                Write-Host '    Amcache.hve purged'
+            } else {
+                Write-Host '    Amcache.hve unload failed -- purge not persisted' -ForegroundColor Yellow
+            }
         } else {
             Write-Host '    Amcache.hve locked -- skipping' -ForegroundColor Yellow
         }
 
-        Start-Service -Name 'PcaSvc'      -ErrorAction SilentlyContinue
-        Start-Service -Name 'AeLookupSvc' -ErrorAction SilentlyContinue
+        # FIX [72]: restart every service we actually stopped (was only
+        # PcaSvc/AeLookupSvc), restoring sysmain + DiagTrack when they were up.
+        foreach ($svcName in $svcWasRunning) {
+            Start-Service -Name $svcName -ErrorAction SilentlyContinue
+        }
     }
 
     # Shimcache / AppCompatCache

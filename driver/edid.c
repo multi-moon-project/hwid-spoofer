@@ -51,12 +51,19 @@ EdidSetDriverObject(PDRIVER_OBJECT DriverObject)
 static VOID
 PatchEdidBlobs(PUCHAR buf, ULONG len)
 {
-    /* Walk buffer looking for 128-byte aligned EDID magic */
-    for (ULONG off = 0; off + EDID_SIZE <= len; off += EDID_SIZE) {
+    /* was: scanned only at 128-byte-aligned offsets (off += EDID_SIZE), so an
+       EDID blob that followed a header or any non-128-aligned padding was never
+       matched; scan for the magic at every byte offset instead and bounds-check
+       the full 128-byte block before patching. */
+    for (ULONG off = 0; off + EDID_MAGIC_LEN <= len; off++) {
         PUCHAR edid = buf + off;
 
         if (RtlCompareMemory(edid, kEdidMagic, EDID_MAGIC_LEN) != EDID_MAGIC_LEN)
             continue;
+
+        /* need the whole 128-byte block present to patch and checksum it */
+        if (off + EDID_SIZE > len)
+            break;
 
         /* Manufacturer ID (2 bytes) */
         edid[EDID_MANUFACTURER]     = g_Seeds.EdidSerial[0];

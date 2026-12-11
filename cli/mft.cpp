@@ -61,36 +61,21 @@ struct STANDARD_INFORMATION {
 #define NTFS_ATTR_STANDARD_INFORMATION 0x10
 
 static bool ZeroLogFile(HANDLE hVol, bool dryRun) {
-    if (dryRun) return true;
-
-    // Find $LogFile via FSCTL_GET_NTFS_FILE_RECORD (file reference 2)
-    BYTE inBuf[sizeof(NTFS_FILE_RECORD_INPUT_BUFFER)];
-    NTFS_FILE_RECORD_INPUT_BUFFER* inPtr = (NTFS_FILE_RECORD_INPUT_BUFFER*)inBuf;
-    inPtr->FileReferenceNumber.QuadPart = 2; // $LogFile is MFT record 2
-
-    const DWORD outBufSz = 4096 + sizeof(NTFS_FILE_RECORD_OUTPUT_BUFFER);
-    std::vector<BYTE> outBuf(outBufSz);
-    DWORD bytesRet = 0;
-
-    if (!DeviceIoControl(hVol, FSCTL_GET_NTFS_FILE_RECORD,
-        inBuf, sizeof(inBuf), outBuf.data(), outBufSz, &bytesRet, nullptr))
-        return false; // best-effort
-
-    // Zero $LogFile using FSCTL_SET_ZERO_DATA on the entire volume extent
-    // shortcut: zeroes at offset 0 for large range; actual cluster offset requires parsing
-    MARK_HANDLE_INFO mhi = {};
-    mhi.HandleInfo = MARK_HANDLE_PROTECT_CLUSTERS;
-    DeviceIoControl(hVol, FSCTL_MARK_HANDLE, &mhi, sizeof(mhi), nullptr, 0, &bytesRet, nullptr);
-
-    // Use FSCTL_SET_ZERO_DATA at a reasonable offset for $LogFile
-    // For a typical NTFS volume, $LogFile starts around cluster 2–8 of the metadata zone.
-    // We zero a 4MB span beginning at byte offset 4096 (beyond MFT record 0).
-    ZERO_DATA_INFORMATION zdi;
-    zdi.FileOffset.QuadPart = 4096;
-    zdi.BeyondFinalZero.QuadPart = 4096 + (4LL * 1024 * 1024);
-    BOOL r = DeviceIoControl(hVol, FSCTL_SET_ZERO_DATA,
-        &zdi, sizeof(zdi), nullptr, 0, &bytesRet, nullptr);
-    return r != 0;
+    // FIX [34]: The previous implementation issued FSCTL_SET_ZERO_DATA at a
+    // blind, hard-coded volume offset (bytes 4096 .. 4MB) that has nothing to
+    // do with where $LogFile actually lives. On a raw volume handle that span
+    // overlaps live filesystem metadata, so if the FSCTL were ever honored it
+    // would corrupt the system volume -- and in the common case it did nothing
+    // useful while the caller still reported success. The blind destructive
+    // write is removed entirely; we perform NO raw $LogFile write.
+    //
+    // A correct implementation must open $LogFile (MFT record 2), parse its
+    // non-resident data runs to map VCNs -> LCNs, and only then zero the real
+    // on-disk clusters. That is dangerous and untestable here, so it is left
+    // unimplemented and this function honestly reports that nothing happened.
+    (void)hVol;
+    (void)dryRun;
+    return false; // not implemented: no $LogFile data-run parsing performed
 }
 
 static bool PatchMftTimestamps(HANDLE hVol, bool dryRun) {
@@ -129,21 +114,20 @@ static bool PatchMftTimestamps(HANDLE hVol, bool dryRun) {
             WORD dataOffset = *(WORD*)(attrBase + 0x14); // resident data offset
             STANDARD_INFORMATION* si = (STANDARD_INFORMATION*)(attrBase + dataOffset);
 
-            if (!dryRun) {
-                // Set all timestamps to Windows epoch (Jan 1 1600) — blank them
-                si->Created = 0;
-                si->Modified = 0;
-                si->MftModified = 0;
-                si->Accessed = 0;
+            // FIX [46]: FSCTL_GET_NTFS_FILE_RECORD returns a READ-ONLY COPY of
+            // the MFT record. Zeroing the timestamps in this copy below changes
+            // nothing on disk, yet the function used to "return true", making
+            // the tool falsely report "MFT metadata patched". We now locate the
+            // attribute but do NOT claim success for a write that never happens.
+            (void)si; // located $STANDARD_INFORMATION, but cannot flush changes
+            (void)dryRun;
 
-                // Write the modified record back via raw write
-                // Calculate file offset: record 0 is at LCN 0 of the MFT
-                // We skip the raw write since FSCTL_GET_NTFS_FILE_RECORD returns a copy.
-                // shortcut: timestamps zeroed in-memory but not flushed to disk via raw write;
-                // correct flush requires knowing MFT's LCN offset, which needs VCN mapping.
-            }
-
-            return true;
+            // A correct implementation must determine the MFT's on-disk LCN
+            // (via FSCTL_GET_RETRIEVAL_POINTERS / VCN->LCN mapping of $MFT),
+            // modify the record there, fix the update sequence array, and write
+            // it back with a raw volume write. That is dangerous and untestable
+            // here, so it is left unimplemented.
+            return false; // not implemented: in-memory copy is never flushed
         }
 
         attrBase += attr->Length;
@@ -236,9 +220,15 @@ bool PatchNtfsMetadata(const std::wstring& volumePath, bool dryRun) {
 
     if (hVol == INVALID_HANDLE_VALUE) return false;
 
-    bool ok = ZeroLogFile(hVol, dryRun);
-    ok &= PatchMftTimestamps(hVol, dryRun);
+    // FIX [34]/[46]: Both ZeroLogFile and PatchMftTimestamps are currently
+    // unimplemented (they do not perform any on-disk $LogFile/$MFT write), so
+    // they return false. We propagate that honestly instead of reporting
+    // success -- callers must not claim "MFT metadata patched" for work that
+    // did not happen. A real implementation requires parsing the $MFT/$LogFile
+    // data runs to locate and rewrite the actual on-disk clusters.
+    bool okLog = ZeroLogFile(hVol, dryRun);
+    bool okMft = PatchMftTimestamps(hVol, dryRun);
 
     CloseHandle(hVol);
-    return ok;
+    return okLog && okMft;
 }

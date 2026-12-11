@@ -79,14 +79,19 @@ function Set-RegistryIdentity {
         Write-Host "    SQMClient MachineId -> $sqmGuid"
     } catch { Write-Host "    SQMClient write failed: $_" -ForegroundColor Yellow }
 
-    # MountedDevices -- wipe all, Windows rebuilds on reboot
+    # MountedDevices -- wipe volume-GUID entries, Windows rebuilds on reboot
+    # Fix [74]: previously wiped ALL values, including the \DosDevices\X: drive
+    # letter assignments, which can reassign secondary drive letters on reboot.
+    # Restrict the wipe to the \??\Volume... entries only, preserving the
+    # \DosDevices\ letter-assignment values.
     $mdPath = 'HKLM:\SYSTEM\MountedDevices'
     if (Test-Path $mdPath) {
-        $vals = Get-Item -Path $mdPath | Select-Object -ExpandProperty Property
+        $vals = Get-Item -Path $mdPath | Select-Object -ExpandProperty Property |
+                Where-Object { $_ -like '\??\Volume*' }
         foreach ($v in $vals) {
             Remove-ItemProperty -Path $mdPath -Name $v -Force -ErrorAction SilentlyContinue
         }
-        Write-Host "    MountedDevices    -> wiped ($($vals.Count) entries)"
+        Write-Host "    MountedDevices    -> wiped ($($vals.Count) volume entries; drive letters preserved)"
     }
 
     # DeviceGuard -- spoof as disabled

@@ -8,9 +8,13 @@
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "ole32.lib")
 
-static std::wstring MakeGuid() {
+static bool MakeGuid(std::wstring& out) {
     BYTE b[16];
-    BCryptGenRandom(nullptr, b, 16, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    // FIX [70]: check the NTSTATUS from BCryptGenRandom. On failure the buffer
+    // is uninitialized, so bail out instead of emitting a predictable/garbage
+    // GUID from stack contents.
+    if (BCryptGenRandom(nullptr, b, 16, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
+        return false;
     // RFC 4122 variant/version bits
     b[6] = (b[6] & 0x0F) | 0x40;
     b[8] = (b[8] & 0x3F) | 0x80;
@@ -18,7 +22,8 @@ static std::wstring MakeGuid() {
     swprintf_s(buf, L"{%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
         b[0],b[1],b[2],b[3], b[4],b[5], b[6],b[7],
         b[8],b[9], b[10],b[11],b[12],b[13],b[14],b[15]);
-    return buf;
+    out = buf;
+    return true;
 }
 
 static bool SetRegSZ(HKEY root, LPCWSTR path, LPCWSTR name, const std::wstring& val) {
@@ -50,23 +55,32 @@ static bool WipeMountedDevices() {
 bool RandomizeRegistryIdentity() {
     bool ok = true;
 
+    // FIX [70]: MakeGuid can now fail if the RNG fails; abort rather than
+    // writing an uninitialized/predictable GUID to the registry.
     // MachineGuid
-    std::wstring guid = MakeGuid();
+    std::wstring guid;
+    if (!MakeGuid(guid)) return false;
     // strip braces for MachineGuid
     std::wstring machineGuid = guid.substr(1, guid.size()-2);
     ok &= SetRegSZ(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", L"MachineGuid", machineGuid);
 
     // HwProfileGuid (keeps braces)
+    std::wstring hwProfileGuid;
+    if (!MakeGuid(hwProfileGuid)) return false;
     ok &= SetRegSZ(HKEY_LOCAL_MACHINE,
         L"SYSTEM\\CurrentControlSet\\Control\\IDConfigDB\\Hardware Profiles\\0001",
-        L"HwProfileGuid", MakeGuid());
+        L"HwProfileGuid", hwProfileGuid);
 
     // MachineId (SQMClient) - keeps braces
-    ok &= SetRegSZ(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\SQMClient", L"MachineId", MakeGuid());
+    std::wstring machineId;
+    if (!MakeGuid(machineId)) return false;
+    ok &= SetRegSZ(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\SQMClient", L"MachineId", machineId);
 
     // ProductId: 5-3-7-5 format (digits)
+    // FIX [70]: check the NTSTATUS from BCryptGenRandom before using rb.
     BYTE rb[10];
-    BCryptGenRandom(nullptr, rb, 10, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    if (BCryptGenRandom(nullptr, rb, 10, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
+        return false;
     wchar_t pid[32];
     swprintf_s(pid, L"%05u-%03u-%07u-%05u",
         (rb[0]|(rb[1]<<8)) % 100000,

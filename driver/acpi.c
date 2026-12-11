@@ -174,9 +174,13 @@ static VOID WriteNvramVars(VOID)
     while (locale[localeLen]) localeLen++;
     localeLen++;   /* include null terminator */
 
+    /* was: unguarded fn() call -- a faulting UEFI SetVariable here bugchecks at
+       load; wrap it in __try/__except like SpoofEfiUuids does. */
     UNICODE_STRING varPlatformLang = RTL_CONSTANT_STRING(L"PlatformLang");
-    fn(&varPlatformLang, &efiGlobal,
-       (PVOID)locale, localeLen, EFI_VAR_NV_BS_RT);
+    __try {
+        fn(&varPlatformLang, &efiGlobal,
+           (PVOID)locale, localeLen, EFI_VAR_NV_BS_RT);
+    } __except(EXCEPTION_EXECUTE_HANDLER) {}
 
     /* {77FA9ABD-0359-4D32-BD60-28F4E78F784B} Windows-specific namespace */
     GUID winGuid = {
@@ -196,8 +200,12 @@ static VOID WriteNvramVars(VOID)
     }
     hexVal[16] = '\0';
 
+    /* was: unguarded fn() call -- wrap in __try/__except so a firmware fault
+       does not bugcheck at load (mirrors SpoofEfiUuids). */
     UNICODE_STRING varCurrentMcs = RTL_CONSTANT_STRING(L"CurrentMCS");
-    fn(&varCurrentMcs, &winGuid, hexVal, sizeof(hexVal), EFI_VAR_NV_BS_RT);
+    __try {
+        fn(&varCurrentMcs, &winGuid, hexVal, sizeof(hexVal), EFI_VAR_NV_BS_RT);
+    } __except(EXCEPTION_EXECUTE_HANDLER) {}
 }
 
 /* ---- Extended EFI UUID / identity variable spoofing ---- */

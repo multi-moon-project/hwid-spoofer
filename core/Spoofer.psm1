@@ -41,13 +41,17 @@ function Invoke-FullSpoof {
         @{ Name = 'IPv6 Temporary Addrs'; Fn = { Set-IPv6Temporary     } },
         @{ Name = 'ARP Cache';            Fn = { Clear-ArpCache        } },
         @{ Name = 'Filesystem Traces';    Fn = { Clear-Traces          } },
-        @{ Name = 'Event Logs';           Fn = { Clear-EventLogs       } },
+        # Fix [55]: Event Logs was cleared mid-sequence, then the steps below
+        # (execution history, device enum, shadow copies, router MAC, UPnP)
+        # write fresh events that repopulated the just-cleared log. Moved the
+        # event-log clear to be the LAST step, after all service/VSS/netsh churn.
         @{ Name = 'Execution History';    Fn = { Clear-ExecutionHistory} },
         @{ Name = 'Device Enum';          Fn = { Clear-DeviceEnum      } },
         @{ Name = 'Account Tokens';       Fn = { Clear-AccountTokens   } },
         @{ Name = 'Shadow Copies';        Fn = { Remove-AllShadowCopies} },
         @{ Name = 'Router MAC + UPnP Identity'; Fn = { Set-NetworkNeighborSpoof } },
-        @{ Name = 'Computer Name + SID';       Fn = { Set-ComputerIdentity; Set-MachineSid } }
+        @{ Name = 'Computer Name + SID';       Fn = { Set-ComputerIdentity; Set-MachineSid } },
+        @{ Name = 'Event Logs';           Fn = { Clear-EventLogs       } }
     )
 
     $ok   = 0

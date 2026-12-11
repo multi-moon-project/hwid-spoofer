@@ -54,9 +54,14 @@ static bool ReadFileToBuffer(const std::wstring& path, std::vector<char>& buf) {
     return ok;
 }
 
-static PIMAGE_NT_HEADERS64 GetNtHeaders(void* base) {
+static PIMAGE_NT_HEADERS64 GetNtHeaders(void* base, size_t size) {
+    // Validate every field against the buffer size before dereferencing it;
+    // a truncated/malformed payload must not cause an out-of-bounds read.
+    if (size < sizeof(IMAGE_DOS_HEADER)) return nullptr;
     auto dos = (PIMAGE_DOS_HEADER)base;
     if (dos->e_magic != IMAGE_DOS_SIGNATURE) return nullptr;
+    if (dos->e_lfanew < 0 ||
+        (size_t)dos->e_lfanew > size - sizeof(IMAGE_NT_HEADERS64)) return nullptr;
     auto nt = (PIMAGE_NT_HEADERS64)((char*)base + dos->e_lfanew);
     if (nt->Signature != IMAGE_NT_SIGNATURE) return nullptr;
     return nt;
@@ -99,7 +104,7 @@ bool ByovdLoad(const std::wstring& carrierPath, const std::wstring& payloadPath)
         return false;
     }
 
-    auto nt = GetNtHeaders(peBuf.data());
+    auto nt = GetNtHeaders(peBuf.data(), peBuf.size());
     if (!nt) {
         printf("[byovd] invalid PE\n");
         CloseHandle(hCarrier);
@@ -129,6 +134,15 @@ bool ByovdLoad(const std::wstring& carrierPath, const std::wstring& payloadPath)
     auto sec = IMAGE_FIRST_SECTION(nt);
     for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++) {
         if (sec[i].SizeOfRawData == 0) continue;
+        // Bounds-check the raw data against the file buffer and the virtual
+        // range against SizeOfImage before using them as copy source/dest.
+        if ((size_t)sec[i].PointerToRawData + sec[i].SizeOfRawData > peBuf.size() ||
+            (ULONG_PTR)sec[i].VirtualAddress + sec[i].SizeOfRawData > imgSize) {
+            printf("[byovd] section %u out of bounds — aborting\n", i);
+            CloseHandle(hCarrier);
+            UnloadDriver();
+            return false;
+        }
         PVOID dst = (PVOID)((ULONG_PTR)payloadBase + sec[i].VirtualAddress);
         PVOID src = peBuf.data() + sec[i].PointerToRawData;
         if (!WRITE_KERNEL_MEM(dst, src, sec[i].SizeOfRawData)) {

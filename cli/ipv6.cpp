@@ -67,6 +67,12 @@ bool RotateIPv6TemporaryAddresses() {
             val = 2; // default: enabled
             RegSetValueExW(hk, L"UseTemporaryAddresses", 0, REG_DWORD,
                 (BYTE*)&val, sizeof(val));
+            // NOTE [69]: writing 0 then 2 back-to-back does not itself force
+            // regeneration -- the TCP/IP stack samples this value on an
+            // interface state change, not on the registry write. We intentionally
+            // do NOT perform an interface reset here (untested, higher risk).
+            // Regeneration of temporary addresses is deferred to the OS, which
+            // picks up the setting at the next adapter/link state transition.
             RegCloseKey(hk);
         }
     }

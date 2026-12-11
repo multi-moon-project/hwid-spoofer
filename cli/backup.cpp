@@ -226,7 +226,26 @@ std::wstring GetDefaultBackupPath() {
     return buf;
 }
 
+// [27] This backup only covers the layers enumerated below. Several things the
+// spoofer changes are NOT captured here and therefore cannot be reverted by
+// RestoreBackup. Warn the user explicitly so they are not misled into thinking
+// a restore returns the machine to its exact original state.
+static void PrintBackupCoverageWarning() {
+    fprintf(stderr,
+        "WARNING: backup/restore only covers registry GUIDs/ProductId, storage\n"
+        "         serials and NIC MACs. The following layers are NOT backed up\n"
+        "         and will NOT be reverted by a restore:\n"
+        "           - MountedDevices entries\n"
+        "           - volume GUIDs\n"
+        "           - volume serial numbers\n"
+        "           - boot GUIDs\n"
+        "           - raw MFT metadata\n");
+}
+
 bool SaveBackup(const std::wstring& path) {
+    // [27] Make the limited coverage of this backup explicit to the user.
+    PrintBackupCoverageWarning();
+
     // Registry
     std::wstring machineGuid   = RegReadStr(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", L"MachineGuid");
     std::wstring hwProfileGuid = RegReadStr(HKEY_LOCAL_MACHINE,
@@ -268,8 +287,18 @@ bool SaveBackup(const std::wstring& path) {
 }
 
 bool RestoreBackup(const std::wstring& path) {
+    // [27] Make the limited coverage of this backup explicit to the user.
+    PrintBackupCoverageWarning();
+
     std::string json = ReadTextFile(path);
     if (json.empty()) return false;
+
+    // [51] Accumulate the success of every restore operation instead of
+    // ignoring the results and unconditionally returning true. "ok" tracks
+    // whether all attempted writes succeeded; "any" tracks whether anything
+    // was actually restored, so we can return false when nothing worked.
+    bool ok = true;
+    bool any = false;
 
     // Registry
     std::wstring machineGuid   = Utf8ToWide(JStr(json, "machineGuid"));
@@ -277,26 +306,38 @@ bool RestoreBackup(const std::wstring& path) {
     std::wstring sqmMachineId  = Utf8ToWide(JStr(json, "sqmMachineId"));
     std::wstring productId     = Utf8ToWide(JStr(json, "productId"));
 
-    if (!machineGuid.empty())
-        RegWriteStr(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", L"MachineGuid", machineGuid);
-    if (!hwProfileGuid.empty())
-        RegWriteStr(HKEY_LOCAL_MACHINE,
+    if (!machineGuid.empty()) {
+        bool r = RegWriteStr(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", L"MachineGuid", machineGuid);
+        ok &= r; any |= r;
+    }
+    if (!hwProfileGuid.empty()) {
+        bool r = RegWriteStr(HKEY_LOCAL_MACHINE,
             L"SYSTEM\\CurrentControlSet\\Control\\IDConfigDB\\Hardware Profiles\\0001", L"HwProfileGuid", hwProfileGuid);
-    if (!sqmMachineId.empty())
-        RegWriteStr(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\SQMClient", L"MachineId", sqmMachineId);
-    if (!productId.empty())
-        RegWriteStr(HKEY_LOCAL_MACHINE,
+        ok &= r; any |= r;
+    }
+    if (!sqmMachineId.empty()) {
+        bool r = RegWriteStr(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\SQMClient", L"MachineId", sqmMachineId);
+        ok &= r; any |= r;
+    }
+    if (!productId.empty()) {
+        bool r = RegWriteStr(HKEY_LOCAL_MACHINE,
             L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"ProductId", productId);
+        ok &= r; any |= r;
+    }
 
     // NICs
     for (auto& obj : JArray(json, "nics")) {
         std::wstring guid = Utf8ToWide(JStr(obj, "guid"));
         std::wstring mac  = Utf8ToWide(JStr(obj, "mac"));
-        if (!guid.empty() && !mac.empty())
-            RestoreMac(guid, mac);
+        if (!guid.empty() && !mac.empty()) {
+            bool r = RestoreMac(guid, mac);
+            ok &= r; any |= r;
+        }
     }
 
     // shortcut: drive serial restore from JSON not wired; existing RestoreStorageSerials() covers registry backup, upgrade if per-drive JSON restore needed
 
-    return true;
+    // [51] Return the accumulated result: false if any restore failed, and
+    // false if nothing was successfully restored at all.
+    return ok && any;
 }

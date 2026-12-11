@@ -32,7 +32,7 @@ static const DEVPROPKEY DEVPKEY_Bluetooth_DeviceAddress_Local = {
 };
 
 static PVOID       g_BtNotifyHandle = NULL;
-static KSPIN_LOCK  g_BtSpinLock;
+/* FIX [76]: g_BtSpinLock removed -- it only guarded an immutable g_Seeds read. */
 
 static const WCHAR kHex[] = L"0123456789ABCDEF";
 
@@ -75,20 +75,25 @@ PatchBtAdapter(PDEVICE_OBJECT devObj)
 
     /* --- MAC address: write 6 seed bytes with locally-administered bit set --- */
     UCHAR mac[6];
-    /* spinlock guards the g_Seeds read only; IoSetDevicePropertyData requires
-     * PASSIVE_LEVEL so it runs after the lock is released */
-    KIRQL irql;
-    KeAcquireSpinLock(&g_BtSpinLock, &irql);
+    /* FIX [76]: g_Seeds is populated once at init and never mutated afterwards,
+     * so guarding this read with g_BtSpinLock was dead synchronization.  Lock
+     * removed; the seed bytes are immutable post-init. */
     RtlCopyMemory(mac, g_Seeds.BluetoothAddr, 6);
-    KeReleaseSpinLock(&g_BtSpinLock, irql);
     mac[0] |= 0x02;   /* locally-administered bit */
     mac[0] &= ~0x01;  /* unicast */
 
-    IoSetDevicePropertyData(devObj,
+    /* FIX [60]: the DEVPKEY above is unverified (see note on its definition)
+     * and the write result was ignored, so a failed/ineffective MAC patch was
+     * silent.  Capture and log the status. */
+    status = IoSetDevicePropertyData(devObj,
                             &DEVPKEY_Bluetooth_DeviceAddress_Local,
                             LOCALE_NEUTRAL, 0,
                             DEVPROP_TYPE_BINARY,
                             sizeof(mac), mac);
+    if (!NT_SUCCESS(status))
+        DbgPrint("[HwidSpoofer] Bluetooth: MAC IoSetDevicePropertyData "
+                 "failed 0x%08X (unverified DEVPKEY; patch may be a no-op)\n",
+                 status);
 
     /* --- HardwareIDs: randomise last &XXXX suffix in BTHENUM\ strings --- */
     bufLen = 0;
@@ -149,7 +154,6 @@ BtAdapterArrival(PVOID NotificationStructure, PVOID Context)
 NTSTATUS
 InitBtHook(VOID)
 {
-    KeInitializeSpinLock(&g_BtSpinLock);
     return IoRegisterPlugPlayNotification(
         EventCategoryDeviceInterfaceChange,
         PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES,

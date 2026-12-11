@@ -112,13 +112,18 @@ PciPdoArrivalCallback(PVOID NotificationStructure, PVOID Context)
     if (modified) {
         /* Write patched multi-string back */
         DEVPROPTYPE propType = DEVPROP_TYPE_STRING_LIST;
-        IoSetDevicePropertyData(devObj,
+        /* FIX [19]: the write result was ignored, so a failed (ineffective)
+         * SUBSYS patch was silent.  Capture and log the status. */
+        status = IoSetDevicePropertyData(devObj,
                                 &DEVPKEY_Device_HardwareIds,
                                 LOCALE_NEUTRAL,
                                 0,
                                 propType,
                                 bufLen,
                                 buf);
+        if (!NT_SUCCESS(status))
+            DbgPrint("[HwidSpoofer] PCIe: IoSetDevicePropertyData(HardwareIds) "
+                     "failed 0x%08X\n", status);
     }
 
     ExFreePoolWithTag(buf, 'eciP');

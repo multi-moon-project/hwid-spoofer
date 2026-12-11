@@ -37,17 +37,22 @@ function Remove-AllShadowCopies {
         Write-Host "[ShadowCopies] Deleted $deleted shadow copy/copies." -ForegroundColor Green
     }
 
-    # Disable VSS so it won't snapshot during the spoof session
-    Set-Service  -Name VSS   -StartupType Disabled -ErrorAction SilentlyContinue
-    Stop-Service -Name VSS   -Force                -ErrorAction SilentlyContinue
-    Set-Service  -Name swprv -StartupType Disabled -ErrorAction SilentlyContinue
-    Stop-Service -Name swprv -Force                -ErrorAction SilentlyContinue
-    Write-Host "[ShadowCopies] VSS and swprv disabled." -ForegroundColor Cyan
+    # FIX [54]: only STOP VSS/swprv for this session -- do NOT set
+    # StartupType Disabled. If Enable-ShadowCopies never runs (crash, skipped
+    # cleanup), leaving them Disabled permanently breaks System Restore and
+    # Windows Backup. Stopped services can still be started again on demand.
+    Stop-Service -Name VSS   -Force -ErrorAction SilentlyContinue
+    Stop-Service -Name swprv -Force -ErrorAction SilentlyContinue
+    Write-Host "[ShadowCopies] VSS and swprv stopped for this session." -ForegroundColor Cyan
 }
 
 function Enable-ShadowCopies {
     [CmdletBinding()] param()
+    # FIX [54]: restore Manual start AND actively start the services so the
+    # system is left in a healthy, usable state.
     Set-Service -Name VSS   -StartupType Manual -ErrorAction SilentlyContinue
     Set-Service -Name swprv -StartupType Manual -ErrorAction SilentlyContinue
-    Write-Host "[ShadowCopies] VSS and swprv restored to Manual." -ForegroundColor Cyan
+    Start-Service -Name VSS   -ErrorAction SilentlyContinue
+    Start-Service -Name swprv -ErrorAction SilentlyContinue
+    Write-Host "[ShadowCopies] VSS and swprv restored to Manual and started." -ForegroundColor Cyan
 }

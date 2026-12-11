@@ -45,7 +45,10 @@ PatchGpuDescription(PVOID buffer, ULONG length)
     PWCHAR scan = (PWCHAR)buffer;
     ULONG  wcharCount = length / sizeof(WCHAR);
 
-    for (ULONG i = 0; i + 64 < wcharCount; i++) {
+    /* was: "i + 64 < wcharCount" -- a stray copy of the UUID offset that skipped
+       vendor strings in the last 64 wide chars; the inner loop already guards
+       each vendor's length, so scan the whole buffer. */
+    for (ULONG i = 0; i < wcharCount; i++) {
         for (int v = 0; v < 5; v++) {
             ULONG vlen = vendorLens[v];
             if (wcharCount - i < vlen) continue;

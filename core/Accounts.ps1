@@ -8,6 +8,10 @@ function Clear-AccountTokens {
     Write-Host '[*] Flushing account tokens and credentials...' -ForegroundColor Cyan
 
     # Credential Manager via cmdkey
+    # NOTE: cmdkey output is LOCALIZED -- the 'Target:' label is culture
+    # dependent, so parsing it only works on English-language systems. A
+    # robust implementation would enumerate via the CredRead/CredEnumerate
+    # Win32 API instead.
     $targets = @('MicrosoftOffice*','Xbox*','MSA*','WindowsLive*','virtualapp/didlogical','MicrosoftAccount*')
     $cmdkeyOutput = & cmdkey /list 2>$null
     $found = $cmdkeyOutput | Where-Object { $_ -match '^\s+Target:' } |
@@ -15,8 +19,22 @@ function Clear-AccountTokens {
 
     $deleted = 0
     foreach ($t in $found) {
-        $matched = $targets | Where-Object { $t -like $_ }
-        if ($matched) { & cmdkey /delete:$t 2>$null | Out-Null; $deleted++ }
+        # FIX [57]: cmdkey targets keep their type prefix
+        # (e.g. "LegacyGeneric:target=virtualapp/didlogical"), so the old
+        # start-anchored -like match against the bare pattern never hit.
+        # Match against the substring after 'target=' (fall back to the full
+        # string when there is no prefix). Delete by the FULL target name.
+        if ($t -match 'target=(.+)$') { $bare = $matches[1] } else { $bare = $t }
+        $matched = $targets | Where-Object { $bare -like $_ }
+        if ($matched) {
+            & cmdkey /delete:$t 2>$null | Out-Null
+            # FIX [57]: report real deletion success instead of a blind count.
+            if ($LASTEXITCODE -eq 0) {
+                $deleted++
+            } else {
+                Write-Warning "    Failed to delete credential: $t"
+            }
+        }
     }
     Write-Host "    Credential Manager: $deleted entries deleted"
 

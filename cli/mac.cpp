@@ -15,9 +15,14 @@
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "cfgmgr32.lib")
 
-static void GenerateRandomMac(BYTE mac[6]) {
-    BCryptGenRandom(nullptr, mac, 6, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-    mac[0] = (mac[0] & 0xFE) | 0x02; // locally administered
+static bool GenerateRandomMac(BYTE mac[6]) {
+    // FIX [70]: BCryptGenRandom's NTSTATUS was ignored, so on failure the
+    // caller used an uninitialized buffer. Check it and bail on failure.
+    NTSTATUS st = BCryptGenRandom(nullptr, mac, 6, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    if (!BCRYPT_SUCCESS(st)) return false;
+    // Set locally-administered bit (|0x02), clear multicast bit (&0xFE, LSB).
+    mac[0] = (mac[0] & 0xFE) | 0x02;
+    return true;
 }
 
 static bool WriteMacToRegistry(const wchar_t* enumKey, const BYTE mac[6]) {
@@ -94,7 +99,13 @@ static bool SpoofAdapter(HDEVINFO devInfo, SP_DEVINFO_DATA* devData) {
         nullptr, (BYTE*)enumBuf, enumLen, &enumLen))
         return false;
 
-    // Only spoof physical adapters
+    // Only spoof physical adapters. FIX [50]: previously the skip check had an
+    // empty body, so virtual/VPN adapters (ROOT, SW, {GUID} enumerators) were
+    // spoofed too. Physical NICs are enumerated via PCI or USB; skip anything
+    // else outright.
+    if (_wcsnicmp(enumBuf, L"PCI", 3) != 0 && _wcsnicmp(enumBuf, L"USB", 3) != 0)
+        return false;
+
     wchar_t configFlagsBuf[32];
     DWORD flagsLen = 32;
     DWORD configFlags = 0;
@@ -102,9 +113,10 @@ static bool SpoofAdapter(HDEVINFO devInfo, SP_DEVINFO_DATA* devData) {
         nullptr, (BYTE*)configFlagsBuf, flagsLen, &flagsLen))
         configFlags = *(DWORD*)configFlagsBuf;
 
-    if ((configFlags & DN_NO_DISABLE) && configFlags != 0) {
-        // Might be a virtual adapter, skip
-    }
+    // FIX [50]: actually skip adapters flagged DN_NO_DISABLE (cannot be
+    // disabled -- typically non-removable/virtual), instead of doing nothing.
+    if (configFlags & DN_NO_DISABLE)
+        return false;
 
     // Get the NIC registry path
     HKEY hk = SetupDiOpenDevRegKey(devInfo, devData, DICS_FLAG_GLOBAL, 0,
@@ -129,8 +141,27 @@ static bool SpoofAdapter(HDEVINFO devInfo, SP_DEVINFO_DATA* devData) {
 
     RegCloseKey(hk);
 
+    // FIX [26]: read this device's NetCfgInstanceId (its network GUID) from the
+    // driver/software key so we can select the matching class subkey below,
+    // mirroring how RestoreMac in backup.cpp locates the subkey.
+    wchar_t deviceGuid[256] = {};
+    HKEY drvKey = SetupDiOpenDevRegKey(devInfo, devData, DICS_FLAG_GLOBAL, 0,
+        DIREG_DRV, KEY_READ);
+    if (drvKey != INVALID_HANDLE_VALUE) {
+        DWORD guidType = 0;
+        DWORD guidLen = sizeof(deviceGuid);
+        if (RegQueryValueExW(drvKey, L"NetCfgInstanceId", nullptr, &guidType,
+                (BYTE*)deviceGuid, &guidLen) != ERROR_SUCCESS || guidType != REG_SZ)
+            deviceGuid[0] = L'\0';
+        else
+            deviceGuid[255] = L'\0'; // force NUL-termination
+        RegCloseKey(drvKey);
+    }
+    if (deviceGuid[0] == L'\0') return false;
+
     BYTE mac[6];
-    GenerateRandomMac(mac);
+    // FIX [70]: bail if the RNG failed rather than using an uninitialized MAC.
+    if (!GenerateRandomMac(mac)) return false;
 
     // Build registry path: System\CurrentControlSet\Class\{4D36E972-E325-11CE-BFC1-08002BE10318}\000x
     // Find the correct adapter index
@@ -148,16 +179,25 @@ static bool SpoofAdapter(HDEVINFO devInfo, SP_DEVINFO_DATA* devData) {
         if (RegOpenKeyExW(classRoot, subNum, 0, KEY_READ, &subKey) != ERROR_SUCCESS)
             continue;
 
-        wchar_t driverDesc[256];
-        DWORD driverDescLen = sizeof(driverDesc);
-        RegQueryValueExW(subKey, L"DriverDesc", nullptr, nullptr,
-            (BYTE*)driverDesc, &driverDescLen);
+        // FIX [49]: zero-initialize the buffer, honor the query result/type,
+        // and force NUL-termination before using it as a string.
+        wchar_t netCfgId[256] = {};
+        DWORD netCfgType = 0;
+        DWORD netCfgLen = sizeof(netCfgId);
+        LSTATUS qs = RegQueryValueExW(subKey, L"NetCfgInstanceId", nullptr, &netCfgType,
+            (BYTE*)netCfgId, &netCfgLen);
 
         RegCloseKey(subKey);
 
-        // Match via hardware ID
-        if (wcsstr(instanceBuf, driverDesc) != nullptr ||
-            wcslen(driverDesc) > 0) {
+        if (qs != ERROR_SUCCESS || netCfgType != REG_SZ)
+            continue;
+        netCfgId[255] = L'\0';
+
+        // FIX [26]: select the correct 000x subkey by matching its
+        // NetCfgInstanceId to this device's network GUID (mirrors RestoreMac),
+        // instead of the old fallback that always hit the first subkey with any
+        // non-empty DriverDesc.
+        if (_wcsicmp(netCfgId, deviceGuid) == 0) {
             swprintf_s(adapterPath,
                 L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4D36E972-E325-11CE-BFC1-08002BE10318}\\%04d",
                 i);

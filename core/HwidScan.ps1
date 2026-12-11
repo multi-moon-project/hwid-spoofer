@@ -45,6 +45,9 @@ function Find-HwidFiles {
                     $buf = New-Object byte[] 512
                     $read = $fs.Read($buf, 0, 512)
                     $fs.Close()
+                    # Fix [77]: empty/zero-read file made $buf[0..($read-1)] become
+                    # $buf[0..-1] (last element), a false positive. Guard it.
+                    if ($read -le 0) { return }
                     if ($buf[0..$($read-1)] -contains 0) { return } # binary file
                 } catch { return }
 

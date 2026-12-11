@@ -44,6 +44,19 @@ ReadRegSz(
     }
 
     RtlCopyMemory(Buffer, kvi->Data, actualSize);
+
+    /* A REG_SZ value is not guaranteed to be NUL-terminated on disk, so cap
+       the copied size to leave room for a terminator and always write L'\0'.
+       Zero any odd trailing byte so the final WCHAR is well-formed. */
+    if (actualSize > BufferSize - sizeof(WCHAR)) {
+        actualSize = BufferSize - sizeof(WCHAR);
+    }
+    if (actualSize & 1) {
+        ((PUCHAR)Buffer)[actualSize] = 0;
+        actualSize++;
+    }
+    Buffer[actualSize / sizeof(WCHAR)] = L'\0';
+
     *ResultSize = actualSize;
     return STATUS_SUCCESS;
 }

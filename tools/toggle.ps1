@@ -28,9 +28,15 @@ if (-not (Test-Path $module)) { Write-Error "Cannot find core\Spoofer.psm1 at $r
 Import-Module $module -Force
 
 function Get-SessionActive {
+    # Fix [36]: was reading HKLM:\SOFTWARE\HwidSpoofer\SessionActive, which
+    # nothing ever writes, so status was always OFF. Read the real source of
+    # truth that Session.ps1 maintains: $env:ProgramData\HwidSpoofer\session.json
+    # (field 'active').
     try {
-        $v = Get-ItemPropertyValue 'HKLM:\SOFTWARE\HwidSpoofer' -Name 'SessionActive' -ErrorAction Stop
-        return [bool]$v
+        $sessionFile = "$env:ProgramData\HwidSpoofer\session.json"
+        if (-not (Test-Path $sessionFile)) { return $false }
+        $state = Get-Content -Path $sessionFile -Raw | ConvertFrom-Json
+        return [bool]$state.active
     } catch { return $false }
 }
 

@@ -93,11 +93,20 @@ PatchAudioInstanceId(PDEVICE_OBJECT devObj)
     XorHexRuns(suffix, suffixLen,
                g_Seeds.PcieSubsysBase ^ (ULONG)g_Seeds.EdidSerial[0]);
 
-    IoSetDevicePropertyData(devObj,
+    /* FIX [20]: DEVPKEY_Device_InstanceId is a read-only, bus-owned property,
+     * so IoSetDevicePropertyData almost always fails here and the result was
+     * ignored -- the patch silently did nothing.  Capture and log the status
+     * so the no-op is visible.  (A real fix -- patching the InstanceId at its
+     * source in the PnP manager / bus driver -- is deferred.) */
+    status = IoSetDevicePropertyData(devObj,
                             &DEVPKEY_Device_InstanceId,
                             LOCALE_NEUTRAL, 0,
                             DEVPROP_TYPE_STRING,
                             bufLen, buf);
+    if (!NT_SUCCESS(status))
+        DbgPrint("[HwidSpoofer] Audio: IoSetDevicePropertyData(InstanceId) "
+                 "failed 0x%08X (read-only property; patch is a no-op)\n",
+                 status);
 
     ExFreePoolWithTag(buf, 'uAdI');
 }

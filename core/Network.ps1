@@ -53,6 +53,10 @@ function Set-IPv6Temporary {
 
     Write-Host "[*] Rotating IPv6 temporary addresses..." -ForegroundColor Cyan
 
+    # NOTE [75]: UseTemporaryAddresses is a persistent, global setting and this is an
+    # intentional one-way change -- it is deliberately NOT reverted. RFC 4941 temporary
+    # addresses are a privacy improvement, so leaving them enabled is safe. No untested
+    # revert logic is added here on purpose.
     Set-NetIPv6Protocol -UseTemporaryAddresses Enabled -ErrorAction SilentlyContinue
 
     $tmpAddrs = Get-NetIPAddress -AddressFamily IPv6 -ErrorAction SilentlyContinue |
@@ -75,21 +79,9 @@ function Clear-ArpCache {
     & arp -d * 2>$null
     Write-Host "    ARP table cleared"
 
-    # Add randomized static entry for default gateway to prevent re-learning real gateway MAC
-    try {
-        $gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Sort-Object RouteMetric | Select-Object -First 1).NextHop
-        if ($gw) {
-            $fakeGwMac = New-RandomMac
-            $fakeFormatted = $fakeGwMac -replace '(.{2})(?!$)', '$1-'
-            $iface = (Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | Select-Object -First 1).Name
-            if ($iface) {
-                & netsh interface ipv4 add neighbors $iface $gw $fakeFormatted 2>$null | Out-Null
-                Write-Host "    Gateway $gw -> fake MAC $fakeFormatted"
-            }
-        }
-    } catch {
-        Write-Host "    Could not add gateway entry: $_" -ForegroundColor Yellow
-    }
+    # FIX [32]: Removed static-neighbor block that mapped the real default gateway
+    # to a fabricated MAC. That poisoned entry dropped all off-subnet traffic
+    # (breaking internet) and was never cleaned up. Only flush the ARP cache here.
 
     Write-Host "[+] ARP cache flushed." -ForegroundColor Green
 }

@@ -5,39 +5,27 @@ function Set-RouterMacSpoof {
     [CmdletBinding()]
     param()
 
-    Write-Host "[*] Spoofing router/gateway ARP entries..." -ForegroundColor Cyan
+    Write-Host "[*] Flushing router/gateway ARP entries..." -ForegroundColor Cyan
+
+    # FIX [29]: Removed the gateway static-neighbor poisoning for both gw4 and gw6.
+    # It mapped the REAL default gateway to a fabricated MAC using store=active AND
+    # store=persistent (IPv4) -- the persistent entry survived reboot and nothing ever
+    # removed it, permanently breaking the user's internet. We now only flush the
+    # learned gateway ARP entry so the correct MAC is re-learned normally. Never write
+    # a persistent static neighbor for the real gateway.
 
     # IPv4 gateway
     $gw4 = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
         Sort-Object RouteMetric | Select-Object -First 1).NextHop
 
-    $adapters = Get-NetAdapter -Physical | Where-Object Status -eq 'Up'
-
     if ($gw4) {
-        foreach ($nic in $adapters) {
-            $fakeMac = (New-RandomMac) -replace '(.{2})(?!$)', '$1-'
-            & arp -d $gw4 2>$null
-            & netsh interface ipv4 add neighbors "$($nic.Name)" $gw4 $fakeMac store=active    2>$null | Out-Null
-            & netsh interface ipv4 add neighbors "$($nic.Name)" $gw4 $fakeMac store=persistent 2>$null | Out-Null
-            Write-Host "    [$($nic.Name)] IPv4 GW $gw4 -> $fakeMac"
-        }
+        & arp -d $gw4 2>$null
+        Write-Host "    IPv4 GW $gw4 ARP entry flushed"
     } else {
         Write-Host "    No IPv4 default gateway found, skipping" -ForegroundColor Yellow
     }
 
-    # IPv6 gateway
-    $gw6 = (Get-NetRoute -DestinationPrefix '::/0' -ErrorAction SilentlyContinue |
-        Sort-Object RouteMetric | Select-Object -First 1).NextHop
-
-    if ($gw6) {
-        foreach ($nic in $adapters) {
-            $fakeMac = (New-RandomMac) -replace '(.{2})(?!$)', '$1-'
-            & netsh interface ipv6 add neighbors "$($nic.Name)" $gw6 $fakeMac 2>$null | Out-Null
-            Write-Host "    [$($nic.Name)] IPv6 GW $gw6 -> $fakeMac"
-        }
-    }
-
-    Write-Host "[+] Router MAC entries poisoned." -ForegroundColor Green
+    Write-Host "[+] Router ARP entries flushed." -ForegroundColor Green
 }
 
 function Set-UPnPIdentity {

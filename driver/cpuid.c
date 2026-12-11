@@ -554,6 +554,12 @@ typedef struct _PER_CPU_SVM_STATE {
 static PER_CPU_SVM_STATE g_SvmState[MAX_SVM_PROCESSORS];
 static ULONG             g_SvmProcessorCount = 0;
 
+/* Forward declarations: InitCpuidShimSvm references CleanupCpuidShimSvm (and
+ * is itself referenced earlier) before either is defined, which fails to
+ * compile on the AMD path without a prototype. */
+static NTSTATUS InitCpuidShimSvm(VOID);
+static VOID     CleanupCpuidShimSvm(VOID);
+
 /* Fill a VMCB_SEG from the current CPU's GDT */
 static VOID
 SvmSetupSegment(VMCB_SEG *seg, USHORT selector)
