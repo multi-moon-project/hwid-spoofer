@@ -145,6 +145,10 @@ Each layer is usable independently. `core/` runs with zero build requirements. T
 
 ## Quick Start
 
+> **New to this?** A beginner-friendly, plain-language walkthrough (in
+> Indonesian) is available in [PANDUAN-AWAM.md](PANDUAN-AWAM.md) — it explains
+> how the tool works and how to operate it step by step.
+
 ### Option A — PowerShell only (no driver, no build)
 
 Covers registry, MAC, event logs, Amcache, shadow copies, UPnP cache, credentials. No build toolchain needed.

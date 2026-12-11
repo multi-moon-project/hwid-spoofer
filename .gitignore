@@ -1,0 +1,55 @@
+# ─── Build output ──────────────────────────────────────────────
+build/
+out/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+CMakeScripts/
+cmake_install.cmake
+install_manifest.txt
+*.cmake.state
+
+# ─── Compiled binaries / objects ───────────────────────────────
+*.exe
+*.dll
+*.sys
+*.obj
+*.o
+*.lib
+*.a
+*.exp
+*.ilk
+*.pdb
+*.map
+
+# ─── Driver build leftovers (WDK / MSBuild) ────────────────────
+*.cat
+*.inf.bak
+*.tmp
+*.log
+*.tlog
+*.lastbuildstate
+*.idb
+*.ipdb
+*.iobj
+Debug/
+Release/
+x64/
+x86/
+
+# ─── Visual Studio / VS Code / Rider ───────────────────────────
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln.docstates
+.idea/
+
+# ─── Tool-generated identity backups (if ever written in-tree) ─
+backup-*.json
+HwidSpoofer/
+
+# ─── OS cruft ──────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
