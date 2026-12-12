@@ -380,7 +380,7 @@ BitLocker dulu.**
 
 ---
 
-## 10. Runtutan lengkap di Debian 13 (langkah demi langkah)
+## 10. Runtutan lengkap di Debian 13 / Linux Mint (langkah demi langkah)
 
 Bagian ini menyatukan semuanya jadi **satu urutan jelas**, dari menyalakan PC
 sampai selesai. **Baca seluruhnya dulu** sebelum mulai, lalu pilih **salah satu**
@@ -392,6 +392,13 @@ metode (A atau B), jangan dua-duanya.
 > Tanpa key itu, data di hardisk bisa **terkunci selamanya.** Maka Langkah 0 di
 > bawah (amankan recovery key) itu **wajib**, bukan opsional. Idealnya pakai
 > **PC/SSD percobaan**, bukan mesin utama.
+
+**Debian atau Linux Mint — perintahnya sama.** Kalau kamu pakai **Linux Mint**,
+ikuti langkah di bawah **sama persis**: Mint berbasis Ubuntu/Debian, memakai `apt`
+yang sama, dan tpm2-tools-nya identik. Yang berbeda hanya **nama entri di menu
+boot** (**"Start Linux Mint"**, bukan "Debian GNU/Linux Live") — sudah ditandai di
+tiap langkah. Malah `apt install` di Mint biasanya **lebih mulus** karena otomatis
+terhubung ke repo internet.
 
 ### Langkah 0 — Siapkan dulu (di Windows, SEBELUM menyentuh TPM)
 
