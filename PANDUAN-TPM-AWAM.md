@@ -631,6 +631,62 @@ sudo tpm2_readpublic -c 0x81010001 -f pem
 
 5. Cek hasil: buka `tpm.msc` → Status harus **"The TPM is ready for use."**
 
+### Kenapa EK hash berubah setelah Metode A
+
+Ini pertanyaan yang sangat wajar, dan jawabannya menyatukan semua di atas. Kamu
+menjalankan Metode A, lalu "EK hash" yang dibaca pemeriksa-mu **berubah** —
+padahal panduan ini bilang "Metode A tidak mengubah EK". **Dua-duanya benar.**
+Kuncinya: "EK asli" dan "isi laci `0x81010001`" itu **dua hal berbeda**.
+
+- **EK asli** (diturunkan dari benih endorsement) **tidak berubah** oleh Metode A.
+  `tpm2_clear` tidak menyentuh benih endorsement. Kalau EK diturunkan ulang
+  (`tpm2_createek`), ia muncul sama persis.
+- **Isi laci `0x81010001`** **berubah** oleh Metode A. Perintahnya memang sengaja
+  menimpa laci itu: `tpm2_clear` mengosongkannya, lalu `tpm2_createprimary` +
+  `tpm2_evictcontrol` menaruh **kunci storage baru** di sana.
+
+Jadi kalau pemeriksa-mu menghitung "EK hash" dengan cara **membaca kunci di laci
+`0x81010001`** (ini cara paling umum), ia melihat kunci baru sehingga **hash-nya
+berubah** — bagimu "berhasil". Tapi yang berubah **isi laci**, bukan EK asli.
+
+**Catatan penting:** kunci yang Metode A taruh di laci itu adalah **kunci storage**
+(jenis template-nya beda dari EK). Jadi:
+
+- Pemeriksa yang cuma mem-hash kunci di laci akan **tertipu** (ini kasusmu).
+- Pemeriksa yang memeriksa **jenis/template** kunci, atau menurunkan ulang **EK
+  asli**, atau memvalidasi **sertifikat pabrik** **tidak tertipu** — sertifikat EK
+  di NV masih mengesahkan EK lama, jadi ketahuan tidak cocok.
+
+**Cek sendiri (AMAN, read-only, tidak mengubah apa pun)** — bandingkan EK asli vs
+isi laci:
+
+```bash
+# 1. EK ASLI, diturunkan dari hierarki endorsement (transient, TIDAK ditaruh di laci):
+sudo tpm2_createek -G rsa -c ek_true.ctx -u ek_true.pub
+
+# 2. Isi laci 0x81010001 yang sekarang (yang ditimpa Metode A):
+sudo tpm2_readpublic -c 0x81010001 -o slot.pub
+
+# 3. Bandingkan:
+sha256sum ek_true.pub slot.pub
+```
+
+- **Hash BEDA** berarti laci berisi kunci storage, bukan EK asli, jadi Metode A
+  cuma menimpa laci (EK asli tetap). Ini yang paling mungkin terjadi padamu.
+- **Hash SAMA** berarti perlu diselidiki lebih jauh (lihat catatan firmware di
+  bawah).
+
+**Dua kejujuran penting:**
+
+1. **Hasil Metode A bisa rapuh.** Kalau Windows menyala dan mem-provisioning ulang
+   TPM, isi laci `0x81010001` bisa berubah lagi — jadi "berhasil" sekarang belum
+   tentu menetap.
+2. **AMD fTPM itu firmware tertutup.** Spec TPM menyatakan `clear` tidak mengubah
+   EK asli, dan mekanisme "timpa laci" sudah cukup menjelaskan apa yang kamu lihat
+   tanpa perlu mengasumsikan firmware menyimpang. Tapi karena kode fTPM AMD tidak
+   bisa dibaca dari luar, tak ada yang bisa memastikan 100% ia tidak meregenerasi
+   EK saat clear. Cek `sha256sum` di atas-lah yang memberi jawaban untuk mesinmu.
+
 ### Soal handle `0x81010001` — alamat, bukan nilai yang diacak
 
 Anggap `0x81010001` itu **nomor alamat/laci**, bukan isinya. Ia cuma menandai
