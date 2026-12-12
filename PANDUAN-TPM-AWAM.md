@@ -1,0 +1,309 @@
+# Panduan Awam — Mengganti EK TPM dan Apa Saja Syaratnya
+
+Lanjutan dari [PANDUAN-AWAM.md](PANDUAN-AWAM.md), khusus membahas **chip TPM**
+dan satu pertanyaan utama: **"nomor mesin" permanen TPM (namanya EK) itu apakah
+bisa diganti, dan kalau bisa, syaratnya apa saja?** Ditulis untuk orang awam,
+tidak perlu latar belakang teknis.
+
+---
+
+> **Intisari (baca ini dulu).** Mengganti EK (si "nomor rangka" TPM) itu
+> **bisa** — termasuk di **AMD** — lewat perintah `tpm2_changeeps` +
+> `tpm2_createek` di tpm2-tools, **bukan** lewat metode "clear" yang beredar
+> (clear cuma mengganti gembok). Tapi bedakan dua hal: mengganti **nomor**-nya
+> (yang dibaca kebanyakan pemeriksa) itu bisa di hampir semua chip dengan setup
+> yang benar; sedangkan membuat **"akta" bertanda tangan pabrik asli** untuk
+> nomor baru itu yang sulit (AMD tidak bisa; Intel gen 11+ bisa lokal tapi tetap
+> terlacak). Dan sebelum apa pun: **amankan recovery key BitLocker.**
+
+---
+
+## 1. TPM itu apa, sih?
+
+TPM (Trusted Platform Module) adalah **chip brankas kecil** di motherboard.
+Tugasnya menyimpan kunci-kunci rahasia dan satu **identitas hardware** yang
+sulit dipalsukan. Windows 11 mewajibkannya, dan BitLocker memakainya untuk
+mengunci hardisk.
+
+TPM bisa berupa chip terpisah, tapi di kebanyakan PC modern ia "menumpang" di
+dalam CPU sebagai **firmware**: di Intel namanya **PTT**, di AMD namanya
+**fTPM**. Perbedaan "menumpang di CPU" inilah yang nanti bikin Intel dan AMD
+sedikit berbeda, terutama soal "akta".
+
+---
+
+## 2. Kenalan dengan "nomor-nomor" di dalam TPM
+
+Di dalam brankas TPM ada beberapa hal yang **berbeda**. Jangan disamakan,
+karena di sinilah banyak orang salah paham:
+
+- **EK (Endorsement Key) = "nomor rangka".** Bayangkan nomor rangka mobil (VIN),
+  lengkap dengan **"akta lahir"** (namanya *sertifikat EK*) yang ditandatangani
+  pembuatnya, yaitu Intel atau AMD. Inilah identitas yang mau kamu ganti.
+- **SRK dan kunci-kunci storage = "gembok yang bisa diganti."** Ini kunci kerja
+  biasa di dalam brankas. Mengganti yang ini gampang.
+- **"Laci nomor `0x81010001`" = tempat yang biasa diintip program.** Sebagian
+  program membaca isi "laci" ini untuk ambil identitas.
+
+Penting dipahami: **"nomor" EK dan "akta" EK itu dua hal terpisah.** Nomor bisa
+dicetak ulang; akta yang sah hanya bisa dari pabrik. Pembedaan ini yang
+menentukan apakah usahamu "berhasil" atau tidak.
+
+---
+
+## 3. Dua metode yang sering tertukar (sumber kebingungan)
+
+Ini akar semua kebingungan: ada **dua metode berbeda** yang sering dikira sama.
+
+| Metode | Perintah inti | Mengubah EK? | Hasilnya |
+| --- | --- | --- | --- |
+| **A. CLEAR** (beredar di komunitas) | `tpm2_clear` + `tpm2_createprimary` + `tpm2_evictcontrol` | **Tidak** | Hanya ganti "gembok/laci" |
+| **B. CHANGEEPS** | `tpm2_changeeps` + `tpm2_createek` | **Ya** | Ganti nomor rangka (EK) |
+
+Keduanya sama-sama "boot Linux lalu jalankan perintah `tpm2`", makanya gampang
+tertukar — padahal **isi perintah dan hasilnya beda.** Bagian ini membahas
+Metode A; syarat Metode B ada di Bagian 4.
+
+### Metode A (CLEAR): kenapa ia tidak mengubah EK
+
+Metode yang banyak beredar (boot Linux dari USB lalu jalankan `tpm2_clear` dan
+beberapa perintah) sebenarnya hanya main di level gembok:
+
+1. `tpm2_clear` → **mengosongkan brankas dan mengganti gembok.** Nomor rangka
+   (EK) **tidak tersentuh.**
+2. `tpm2_createprimary ...` → membuat gembok baru.
+3. `tpm2_evictcontrol ... 0x81010001` → menempel gembok itu di "laci".
+
+Hasilnya: isi laci berubah, tapi EK tetap. Jadi metode ini hanya "berhasil"
+kalau program pemeriksa kebetulan membaca laci itu, dan **gagal** kalau yang
+diperiksa EK. Kalau tujuanmu sungguh-sungguh mengganti EK, metode clear **bukan
+yang kamu cari** — lihat Bagian 4.
+
+### Kenapa harus "TPM Clear" di BIOS dulu, dan untuk apa tiap langkah
+
+Banyak yang bingung kenapa harus menyetel "Pending Operation -> TPM Clear" di
+BIOS lebih dulu. Ini sebabnya, plus tujuan tiap langkah:
+
+- **Kenapa lewat BIOS, tidak cukup `tpm2_clear` di Linux?** Windows memasang
+  "kunci pengaman" rahasia (disebut *lockout auth*) di TPM saat mengelolanya.
+  Dari Linux, `tpm2_clear` secara default meminta kunci itu, jadi bisa **gagal**
+  kalau kuncinya tak diketahui atau TPM sedang "terkunci karena terlalu banyak
+  salah coba". Opsi **"TPM Clear" di BIOS** memakai jalur **kehadiran fisik**
+  (wewenang firmware): ia mereset TPM **tanpa perlu tahu kunci Windows** dan
+  mengosongkan semua kunci auth. Hasilnya TPM jadi **bersih dan tanpa pemilik**,
+  sehingga perintah berikutnya bisa jalan tanpa dihadang izin.
+- **Kenapa harus boot langsung ke Linux, bukan Windows dulu?** Kalau Windows
+  menyala duluan, ia langsung **mengambil alih TPM lagi**: memasang kunci
+  pengaman baru dan mengunci ulang BitLocker. Itu memasang kembali penghalang
+  dan mengubah keadaan sebelum kamu sempat bekerja. Jadi TPM harus "ditangkap"
+  selagi masih kosong.
+- **Untuk apa tiap perintah:**
+  - `tpm2_clear` → mereset benih storage dan memastikan kunci auth kosong dari
+    sisi Linux (mengulang kerja BIOS, sebagai pengaman).
+  - `openssl rand ...` + `-q` → *niatnya* mengacak key baru, tapi ini **mubazir**
+    (lihat kotak di bawah).
+  - `tpm2_createprimary -C o ...` → membuat "gembok" (key) baru di brankas.
+  - `tpm2_readpublic ...` → menyimpan bagian publik key itu ke file, untuk kamu
+    lihat atau lampirkan.
+  - `tpm2_evictcontrol ... 0x81010001` → menempel key itu permanen di "laci"
+    yang biasa diintip program. Inilah satu-satunya nilai yang benar-benar
+    berubah dan terbaca.
+
+> **Hasil verifikasi terhadap repo tpm2-tools.** Semua perintah itu **valid dan
+> jalan** (asalkan, berkat BIOS clear tadi, kunci auth sudah kosong dan laci
+> `0x81010001` belum terisi). Tapi dua catatan penting: (1) `-q` itu opsi
+> *outside-info*, **bukan** *unique-data* (yang benar `-u`), dan man page-nya
+> sendiri bilang ia *"does not contribute in creating statistically unique
+> object"* — jadi `openssl rand` di situ **tidak mengacak key sama sekali**;
+> yang membuat nilainya berubah adalah reseed dari `clear`, bukan angka acakmu.
+> Artinya **tidak ada yang perlu "dibetulkan"** di perintah itu untuk tujuannya.
+> (2) **Tidak satu pun** perintah ini menyentuh EK. Jadi repo-nya "bekerja
+> dengan baik" secara mekanis, tapi metodenya **tidak** mengganti nomor rangka
+> (EK) seperti yang diklaim.
+
+---
+
+## 4. Kalau tujuanmu mengganti EK, ini semua syaratnya
+
+Mengganti EK (Metode B) memang bisa, tapi **bukan satu klik**. Anggap ini
+checklist:
+
+1. **Syarat 1 — Perintah yang benar: `tpm2_changeeps` lalu `tpm2_createek`.**
+   `tpm2_changeeps` membuat *benih endorsement* (EPS) baru secara acak; karena
+   EK diturunkan dari benih itu, **nomor EK ikut baru**. Lalu `tpm2_createek`
+   mencetak ulang EK baru di handle standar (`0x81010001`). Perintah `clear`
+   tidak melakukan ini.
+2. **Syarat 2 — "Izin platform" harus terbuka.** `tpm2_changeeps` menuntut izin
+   level tertinggi (*platform auth*). Izin ini paling mudah terbuka dari
+   lingkungan bersih seperti **live USB Linux** (saat izinnya masih
+   kosong/default). Dari Windows yang sudah berjalan biasanya **tidak bisa**.
+   Inilah alasan jasa/metode yang sukses selalu **booting ke Linux khusus**
+   lebih dulu. (OS apa saja yang bisa menjalankan `tpm2`: lihat Lampiran B.)
+3. **Syarat 3 — Urusan "akta" (sertifikat), sesuai target pemeriksa.** EK baru
+   itu nomor tanpa surat. Ada dua tingkat:
+   - **Kebanyakan pemeriksa HWID** cuma membaca **nomor EK / hash-nya**, tidak
+     mengecek tanda tangan pabrik sampai ke akar. Untuk mereka, ganti nomor saja
+     **sudah cukup** — dan agar konsisten, "akta" bisa ditulis ke tempat
+     penyimpanannya (indeks NV `0x01C00002`) pakai `tpm2_nvwrite`.
+   - **Pemeriksa ketat (attestation penuh)** memverifikasi akta sampai akar
+     pabrik. Di sinilah merek menentukan (lihat Bagian 5).
+4. **Syarat 4 — Hardware mengizinkan, dan benih baru menetap.** Di fTPM (nebeng
+   CPU), benih baru dari `changeeps` umumnya **tersimpan di penyimpanan fTPM dan
+   menetap** setelah reboot. (Catatan jujur: apakah ia menetap itu perilaku
+   *firmware*, dan tidak bisa dibuktikan dari source tpm2-tools — tapi pada
+   kasus AMD nyata terbukti menetap.) Sebagian motherboard/firmware bisa rewel
+   (gagal atau perlu langkah ekstra), itu sebabnya ini sering jadi **jasa
+   spesialis**, bukan tutorial satu klik. Chip TPM fisik terpisah biasanya
+   paling mudah.
+5. **Syarat 5 — Siap dengan konsekuensinya (tidak bisa di-undo).** Objek di
+   "brankas endorsement" lama hilang; kalau TPM juga di-clear dan ada BitLocker,
+   kamu butuh recovery key 48 digit (Bagian 6); dan EK lama umumnya **tidak bisa
+   dikembalikan.**
+
+> **Kenyataan pahit (untuk pemeriksa ketat).** Kalaupun kamu bikin akta baru, di
+> Intel gen 11+ akta itu ditandatangani "notaris dalam chip" yang **unik untuk
+> chip-mu**, jadi masih bisa dilacak balik ke komputer yang sama. **Ganti EK
+> bukan berarti jadi anonim** di mata sistem yang benar-benar teliti.
+
+---
+
+## 5. Ringkasan menurut jenis chip
+
+Pisahkan dua pertanyaan berbeda — ini kunci yang sering tertukar:
+
+| Jenis chip | Ganti **nomor** EK (yang dibaca kebanyakan pemeriksa)? | Bikin **akta** bertanda tangan pabrik asli? |
+| --- | --- | --- |
+| AMD (fTPM) | **Bisa**, dengan setup Linux yang benar | Tidak (butuh kunci rahasia AMD) |
+| Intel gen 11 ke atas | Bisa | Semi: "notaris dalam chip" (ODCA), tapi tetap terlacak |
+| Intel di bawah gen 11 | Bisa, tapi rapuh | Rapuh (perlu server online Intel yang sering gagal) |
+| Chip TPM fisik terpisah | Bisa | Tergantung pembuat chip |
+
+Jadi koreksi penting: **AMD BISA ganti nomor EK** (kolom tengah) — itulah yang
+dilakukan jasa/metode Linux yang sukses. Yang AMD **tidak** bisa cuma kolom
+kanan: membuat akta yang benar-benar ditandatangani pabrik AMD. Dan karena
+kebanyakan sistem HWID hanya membaca kolom tengah, mengganti nomor saja sudah
+berpengaruh.
+
+---
+
+## 6. Bahaya yang wajib kamu tahu lebih dulu
+
+> **Awas, BitLocker!** Kalau hardisk-mu dienkripsi BitLocker atau Device
+> Encryption (ini **default** di banyak Windows 11), menyentuh/meng-clear TPM
+> membuat **kunci pembuka hardisk hilang.** Windows akan meminta **recovery key
+> 48 digit**; kalau kamu tidak memilikinya, datamu bisa **terkunci selamanya.**
+> Cek dulu lewat Command Prompt (admin): ketik `manage-bde -status`, lalu simpan
+> recovery key-mu di tempat aman sebelum menyentuh TPM.
+
+Bahaya lain yang sering dilupakan:
+
+- **PIN Windows Hello dan kredensial tersimpan ikut hilang** — harus diatur
+  ulang.
+- **Operasi EK/EPS itu level platform** dan **tidak bisa di-"undo".** EK lama
+  tidak bisa dikembalikan.
+- **Hasil bisa bervariasi antar motherboard/firmware** — ada yang mulus, ada
+  yang gagal atau butuh langkah khusus. Inilah kenapa sering diserahkan ke jasa
+  yang sudah tahu persis board-mu.
+
+---
+
+## 7. Hubungannya dengan HWID Spoofer ini
+
+Ada dua cara berpikir yang **berbeda**:
+
+- **Mengganti EK secara fisik (lewat `tpm2_changeeps` + `tpm2_createek`).**
+  Benar-benar mengubah isi TPM, menetap setelah reboot, dan **bisa di AMD maupun
+  Intel** dengan setup Linux yang tepat. Kekurangannya: berisiko (BitLocker),
+  butuh izin platform (boot Linux khusus), hasil tergantung board, dan untuk
+  pemeriksa super-ketat tetap bisa terlacak.
+- **Cara alat ini (lapisan `driver/`).** Memasang semacam **"juru bicara"** di
+  Windows yang menjawab dengan nomor palsu saat ada program bertanya, tanpa
+  mengubah chip aslinya. Kelebihannya: bisa dikembalikan, konsisten (dari satu
+  "benih"), dan tidak merusak BitLocker. Kekurangannya: hanya aktif selama juru
+  bicara jalan, dan harus ikut memalsukan "akta" yang dibaca, bukan cuma nomor.
+
+Keduanya sah sebagai pendekatan; pilih sesuai kebutuhan. Mengganti EK fisik itu
+**permanen dan nyata**; pendekatan driver itu **sementara dan reversibel.**
+
+---
+
+## 8. Ringkasan satu paragraf
+
+EK adalah "nomor rangka" TPM beserta aktanya dari pabrik. Menggantinya **bisa**
+— pakai `tpm2_changeeps` lalu `tpm2_createek`, bukan metode clear yang cuma
+mengganti gembok — dan ini **berlaku di AMD juga**, bukan cuma Intel. Syaratnya:
+perintah yang benar, izin platform terbuka (umumnya dari live USB Linux),
+hardware yang mengizinkan, dan kesiapan menerima perubahan permanen. Yang
+membedakan merek bukanlah "bisa/tidak ganti nomor", melainkan "bisa/tidak bikin
+akta bertanda tangan pabrik asli": AMD tidak bisa, Intel gen 11+ bisa lokal tapi
+tetap terlacak. Karena kebanyakan sistem HWID hanya membaca nomornya, mengganti
+nomor saja sudah berpengaruh. Apa pun pilihanmu: **amankan recovery key
+BitLocker dulu.**
+
+---
+
+## 9. Catatan penting
+
+- Pakai pengetahuan ini hanya pada komputer **milikmu sendiri** dan untuk
+  keperluan yang **sah** (riset keamanan, menguji sistemmu, privasi pribadi).
+  Memakainya untuk mengakali ban di layanan orang lain bisa melanggar aturan
+  layanan tersebut.
+- **Backup dulu**, terutama recovery key BitLocker, sebelum menyentuh TPM.
+- `tpm2_changeeps`, `tpm2_createek`, dan `tpm2_clear` adalah operasi berisiko
+  dan **tidak bisa dibatalkan.** Kalau ragu, jangan lakukan di mesin utama.
+- Penjelasan non-TPM lainnya ada di [PANDUAN-AWAM.md](PANDUAN-AWAM.md); gambaran
+  teknis keseluruhan ada di [README.md](README.md).
+
+---
+
+## Lampiran A — Daftar fungsi tpm2-tools yang disebut di sini
+
+"Kamus" singkat fungsi/perintah yang muncul di panduan ini: apa tugasnya dan
+apakah ia menyentuh EK. Ini **penjelasan fungsi, bukan urutan langkah** untuk
+dijalankan.
+
+| Fungsi | Tugasnya (bahasa sederhana) | Menyentuh EK? |
+| --- | --- | --- |
+| `tpm2_clear` | Mereset TPM: ganti benih storage, kosongkan kunci auth (owner/endorsement/lockout) | Tidak |
+| `tpm2_createprimary` | Membuat "kunci utama" (mis. SRK) di sebuah hierarki, diturunkan dari benih hierarki itu | Tidak (di hierarki owner/storage) |
+| `tpm2_evictcontrol` | Menyimpan atau menghapus key secara permanen di "laci" (persistent handle) | Tidak |
+| `tpm2_readpublic` | Membaca bagian publik sebuah key, menyimpannya ke file | Tidak (hanya membaca) |
+| `tpm2_changeeps` | Mengganti benih endorsement (EPS) dengan yang baru dari RNG | **Ya** (EK ikut baru) |
+| `tpm2_createek` | Mencetak EK dari benih endorsement yang berlaku saat ini | Mewujudkan EK (nilainya ikut EPS saat itu) |
+| `tpm2_getekcertificate` | Mengambil "akta" (sertifikat EK) dari NV atau server pabrik | Tidak (hanya ambil sertifikat) |
+| `tpm2_nvwrite` / `tpm2_nvread` | Menulis / membaca data di indeks NV (mis. tempat sertifikat EK, `0x01C00002`) | Tidak langsung (menata sertifikat, bukan EK) |
+| `openssl rand` | (Bukan tpm2) Membuat angka acak | Tidak |
+
+Inti yang perlu diingat: **hanya `tpm2_changeeps` (dibantu `tpm2_createek`) yang
+benar-benar mengubah EK.** Sisanya bermain di level gembok/laci, atau hanya
+membaca/menyalin.
+
+---
+
+## Lampiran B — OS yang bisa menjalankan tpm2-tools
+
+Semua metode di atas menjalankan `tpm2` dari **Linux** — ini sebabnya. Menurut
+dokumentasi resmi tpm2-tools (INSTALL.md) dan daftar OS yang diuji di CI-nya:
+
+- **Didukung dan diuji rutin:** **Linux** — distro yang muncul di CI: Ubuntu
+  (22.04 / 24.04 / 26.04), Fedora, openSUSE Leap, Arch Linux, dan NixOS;
+  termasuk arsitektur **ARM** (arm32/arm64), bukan cuma PC biasa. Juga
+  **FreeBSD** (ada CI khusus FreeBSD; NetBSD pernah mendapat perbaikan
+  kompatibilitas).
+- **Tidak didukung sebagai target:** **Windows dan macOS** — tidak ada di
+  dokumentasi maupun CI. Komentar di source-nya sendiri (`tpm2_tool.c`) bahkan
+  menyebut sistem "linux/elf" jalan mulus, sedangkan "darwin dan windows tend to
+  fall flat on their face". Jadi untuk menjalankan perintah `tpm2`, pakai
+  **Linux** (atau FreeBSD).
+
+Itulah kenapa panduan clear komunitas memakai **live USB Linux Mint**: Mint
+berbasis Ubuntu, jadi tpm2-tools gampang dipasang (`sudo apt install
+tpm2-tools`) dan langsung jalan tanpa compile.
+
+Selain OS, dokumentasinya menyebut syarat lain:
+
+- **Pustaka pendukung:** tpm2-tss (ESAPI), OpenSSL versi 1.1.0 ke atas, dan
+  libcurl — semuanya sudah tersedia di repo paket Ubuntu/Mint.
+- **Jalur ke TPM (TCTI):** perintah harus bisa "menyentuh" TPM lewat salah satu
+  dari — **device** langsung (file `/dev/tpm0`), lewat **resource manager**
+  (tpm2-abrmd), atau **simulator** (mssim, untuk latihan tanpa hardware asli).
