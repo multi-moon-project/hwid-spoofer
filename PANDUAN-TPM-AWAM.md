@@ -586,6 +586,18 @@ hierarki platform saat boot. Ini persis kasus firmware yang disebut di atas, dan
    yang tahu board mana yang bisa. **Metode A tetap jalan** (untuk pemeriksa yang
    membaca laci).
 
+> **Penting: BIOS "TPM Clear" TIDAK membuka izin platform.** Clear hanya mereset
+> benih storage dan izin owner/endorsement/lockout; **izin platform diatur ulang
+> oleh firmware di setiap boot dan tidak tersentuh oleh Clear** (sudah dicek ke
+> spec TPM). Jadi di board yang firmware-nya mengunci izin platform, `0x9A2` akan
+> tetap muncul walaupun kamu sudah BIOS clear lalu boot langsung ke Linux.
+>
+> Ini terkonfirmasi di lapangan pada beberapa board **ASRock (AMI BIOS)** — baik
+> dengan **Intel PTT** maupun **AMD fTPM**, error-nya sama persis `0x9A2`. Artinya
+> yang mengunci adalah **firmware motherboard**, bukan merek CPU/TPM-nya. Di board
+> semacam ini, Metode B tidak bisa dijalankan dari OS; yang tersisa adalah Metode A
+> (timpa laci) dengan segala batasannya.
+
 Catatan perintah: jalankan `tpm2_readpublic ...` dan `sha256sum ...` sebagai **dua
 baris perintah terpisah**. Kalau ditulis dalam satu baris, `tpm2_readpublic` akan
 menolak dengan *"Got arguments but the tool takes no arguments"*.
