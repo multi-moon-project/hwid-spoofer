@@ -55,16 +55,114 @@ menentukan apakah usahamu "berhasil" atau tidak.
 
 Ini akar semua kebingungan: ada **dua metode berbeda** yang sering dikira sama.
 
-| Metode | Perintah inti | Mengubah EK? | Hasilnya |
+| Metode | Urutan perintah inti | Benih TPM yang diaduk | Mengubah EK? |
 | --- | --- | --- | --- |
-| **A. CLEAR** (beredar di komunitas) | `tpm2_clear` + `tpm2_createprimary` + `tpm2_evictcontrol` | **Tidak** | Hanya ganti "gembok/laci" |
-| **B. CHANGEEPS** | `tpm2_changeeps` + `tpm2_createek` | **Ya** | Ganti nomor rangka (EK) |
+| **A. CLEAR** (beredar di komunitas) | `tpm2_clear` lalu `tpm2_createprimary -C o` lalu `tpm2_evictcontrol -C o` | Benih **storage** | **Tidak** |
+| **B. CHANGEEPS** | `tpm2_changeeps` lalu `tpm2_createek` | Benih **endorsement** | **Ya** |
 
 Keduanya sama-sama "boot Linux lalu jalankan perintah `tpm2`", makanya gampang
-tertukar — padahal **isi perintah dan hasilnya beda.** Bagian ini membahas
-Metode A; syarat Metode B ada di Bagian 4.
+tertukar — padahal **isi perintah dan hasilnya beda.** Di bawah ini **kedua metode dibahas
+lengkap dengan urutan perintahnya**, berikut bukti kenapa hasilnya berbeda.
+Syarat lengkap Metode B ada di Bagian 4.
 
-### Metode A (CLEAR): kenapa ia tidak mengubah EK
+### Metode A dulu, atau langsung B? (pertanyaan paling sering)
+
+Jawaban singkat: **langsung Metode B. Metode A bukan pemanasan wajib.** Keduanya
+resep terpisah untuk tujuan berbeda, bukan langkah 1 dan langkah 2.
+
+Biar tidak bingung, pisahkan **tiga hal** yang sering dikira satu paket:
+
+1. **Persiapan (dipakai kedua metode).** Amankan recovery key BitLocker (Bagian
+   6), lalu boot **langsung ke live USB Linux** supaya "izin platform" masih
+   terbuka (Windows belum sempat merebut TPM lagi). Inilah yang sebenarnya
+   dibutuhkan Metode B — bukan Metode A.
+2. **Metode A (CLEAR).** Resep yang berdiri sendiri; cuma menaruh kunci lain di
+   laci `0x81010001`. **EK tidak berubah.** Lewati metode ini kalau tujuanmu EK.
+3. **Metode B (CHANGEEPS).** Resep yang benar-benar mengganti EK. Yang ia butuh
+   hanya **izin platform** (dari persiapan poin 1), **bukan** `tpm2_clear` dulu.
+
+**Kenapa jangan A dulu baru B?** Karena malah bentrok. Laci `0x81010001` itu
+**rumah tempat EK biasa duduk.** Metode A sudah menaruh kunci lain di laci itu;
+lalu Metode B ingin menaruh EK baru di laci yang sama → **gagal**, kecuali laci
+itu dikosongkan dulu. Jadi menjalankan A dulu bukan cuma sia-sia, tapi bikin
+repot.
+
+Jadi, **urutan yang benar kalau mau ganti EK** (cukup Metode B):
+
+1. Amankan recovery key BitLocker (Bagian 6).
+2. Boot **langsung** ke live USB Linux (jangan masuk Windows dulu).
+3. `tpm2_changeeps` → benih endorsement baru → **EK lama berganti.**
+4. `tpm2_createek` → wujudkan EK baru (boleh ditaruh di `0x81010001`).
+5. (Opsional) urusan "akta"/sertifikat — lihat Bagian 4.
+
+> **Penting — "izin platform" tergantung firmware motherboard-mu.** Izin ini
+> **tidak selalu** terbuka. Sebagian firmware (BIOS/UEFI) membiarkannya **kosong**
+> saat boot — seperti di mesin AMD yang berhasil tadi — sehingga `tpm2_changeeps`
+> bisa jalan. Tapi banyak firmware UEFI justru **mengacak atau mengunci** izin
+> platform sebelum OS menyala; di board seperti itu `tpm2_changeeps` akan
+> **gagal** walau kamu sudah boot live Linux, dan itu **bukan salahmu** — memang
+> begitu perilaku firmware-nya. Inilah salah satu alasan ganti EK sering jadi
+> **jasa spesialis per-motherboard**: mereka tahu board mana yang izin
+> platform-nya kosong.
+
+Ringkasnya: **tidak ada "A lalu B" — pilih salah satu.** Mau sekadar ganti isi
+laci, pakai A; mau ganti EK sungguhan, langsung B.
+
+Urutan **lengkap dari awal** (persiapan Windows → BIOS → Debian → selesai) untuk
+kedua metode ada di **Bagian 10**.
+
+### Kenapa hasilnya beda: ada beberapa "benih" di dalam TPM
+
+Kunci memahaminya: di dalam TPM bukan hanya ada satu "benih induk", melainkan
+**beberapa benih yang terpisah**, dan masing-masing menurunkan kelompok kunci
+yang berbeda. Dua yang penting di sini:
+
+- **Benih storage** → menurunkan gembok/kunci kerja biasa (SRK, isi laci).
+- **Benih endorsement** → menurunkan **EK** (si "nomor rangka").
+
+Dari sini semuanya jadi jelas:
+
+- `tpm2_clear` hanya **mengaduk ulang benih storage**. Benih endorsement **tidak
+  disentuh**, sehingga **EK tetap sama.**
+- `tpm2_changeeps` justru **mengaduk ulang benih endorsement**. Karena EK
+  diturunkan dari benih itu, **EK ikut berganti.**
+
+Jadi dua kalimat yang tadinya terdengar bertentangan — "clear tidak mengubah EK"
+(Metode A) dan "EK bisa diganti" (Metode B, Bagian 4) — sebenarnya **tidak
+bertentangan sama sekali.** Keduanya benar, karena **menyentuh benih yang berbeda
+lewat perintah yang berbeda.** Bukan faktanya yang berubah-ubah, melainkan memang
+dua operasi yang berlainan.
+
+> **Jebakan yang sering bikin salah paham.** `tpm2_clear` **menghapus salinan EK
+> yang menempel di laci `0x81010001`.** Jadi sesaat setelah clear, program yang
+> naif membaca laci itu bisa **mengira "EK hilang/berubah"** — padahal kalau EK
+> dicetak ulang (`tpm2_createek`), ia muncul **sama persis**, sebab benih
+> endorsement-nya tidak pernah diubah. Inilah sumber mitos "clear mengganti EK".
+
+Bukti ringkasnya, langsung dari kode dan dokumentasi resmi:
+
+- **Kode referensi TPM 2.0 (`Clear.c`):** saat `TPM2_Clear` berjalan, satu-satunya
+  benih yang diacak ulang adalah benih **storage**
+  (`CryptGenerateRandom(PRIMARY_SEED_SIZE, gp.SPSeed.t.buffer)`); menyisir seluruh
+  fungsi itu, **tidak ada** satu baris pun yang mengacak ulang benih endorsement.
+  Clear juga mengosongkan 3 kunci auth (owner/endorsement/lockout) dan menyegarkan
+  nilai *proof* — tapi proof bukan benih, jadi EK tetap.
+- **man `tpm2_changeeps` (tpm2-tools):** *"Replaces the active endorsement primary
+  seed with a new one generated off the TPM2 RNG ... This command requires platform
+  auth."* Perintah inilah — bukan `clear` — yang mengganti benih endorsement (di
+  dalam kodenya memanggil `Esys_ChangeEPS` pada hierarki platform).
+- **man `tpm2_createek`:** EK adalah *"the primary object of the endorsement
+  hierarchy"* — yaitu diturunkan dari benih endorsement, maka mengganti benih itu
+  sama dengan mengganti EK. (Sebaliknya, `tpm2_createprimary -C o` di Metode A
+  membuat kunci di hierarki *owner/storage*, bukan endorsement — jadi tak mungkin
+  menyentuh EK.)
+- **Catatan jujur soal istilah:** nama "benih storage/endorsement" (istilah
+  teknisnya SPS/EPS) berasal dari **spesifikasi TPM 2.0**, bukan tulisan di dalam
+  repo tpm2-tools. Yang dibuktikan langsung oleh repo tpm2-tools adalah bahwa
+  `clear` dan `changeeps` dua perintah **berbeda** yang menyentuh keadaan TPM yang
+  berbeda.
+
+### Metode A (CLEAR) langkah demi langkah — kenapa EK tetap
 
 Metode yang banyak beredar (boot Linux dari USB lalu jalankan `tpm2_clear` dan
 beberapa perintah) sebenarnya hanya main di level gembok:
@@ -109,7 +207,29 @@ BIOS lebih dulu. Ini sebabnya, plus tujuan tiap langkah:
     yang biasa diintip program. Inilah satu-satunya nilai yang benar-benar
     berubah dan terbaca.
 
-> **Hasil verifikasi terhadap repo tpm2-tools.** Semua perintah itu **valid dan
+### Metode B (CHANGEEPS) langkah demi langkah — ini yang benar-benar ganti EK
+
+Kalau tujuanmu sungguh mengganti EK, inilah urutannya. Perintah intinya hanya
+dua, tapi **prasyaratnya ketat** (rincian lengkap di Bagian 4):
+
+1. **(Prasyarat) Amankan dulu recovery key BitLocker** (Bagian 6) — kalau
+   dilewati, hardisk bisa terkunci.
+2. **(Prasyarat) Buka "izin platform".** `tpm2_changeeps` butuh *platform auth*,
+   yang **biasanya** terbuka dari **live USB Linux** dengan TPM bersih — tapi
+   **tergantung firmware** (lihat kotak "izin platform tergantung firmware" di
+   subbagian "Metode A dulu, atau langsung B?"; daftar OS di Lampiran B).
+3. `tpm2_changeeps` → membuat **benih endorsement baru** dari RNG TPM. Sejak
+   langkah ini **EK lama benar-benar berganti**; objek endorsement lama hilang.
+4. `tpm2_createek -c ek.ctx ...` → mewujudkan EK baru (turunan benih baru), bila
+   perlu ditaruh di handle standar `0x81010001`.
+5. **(Opsional, sesuai pemeriksa)** urusan "akta"/sertifikat — lihat Bagian 4.
+   Ingat: akta baru **tidak** bertanda tangan pabrik asli, jadi pemeriksa yang
+   benar-benar teliti tetap bisa mendeteksinya.
+
+Hasil akhirnya **permanen**: EK berubah sungguhan dan EK lama umumnya tak bisa
+dikembalikan. Timbang dulu konsekuensinya (Bagian 4 dan 6) sebelum menjalankan.
+
+> **Hasil verifikasi terhadap repo tpm2-tools (Metode A).** Semua perintah CLEAR itu **valid dan
 > jalan** (asalkan, berkat BIOS clear tadi, kunci auth sudah kosong dan laci
 > `0x81010001` belum terisi). Tapi dua catatan penting: (1) `-q` itu opsi
 > *outside-info*, **bukan** *unique-data* (yang benar `-u`), dan man page-nya
@@ -137,6 +257,10 @@ checklist:
    level tertinggi (*platform auth*). Izin ini paling mudah terbuka dari
    lingkungan bersih seperti **live USB Linux** (saat izinnya masih
    kosong/default). Dari Windows yang sudah berjalan biasanya **tidak bisa**.
+   **Catatan jujur:** terbuka-tidaknya izin ini **tergantung firmware** — banyak
+   UEFI/BIOS mengacak atau mengunci izin platform sebelum OS menyala, sehingga di
+   sebagian board `tpm2_changeeps` tetap **gagal** walau sudah boot Linux (itu
+   perilaku firmware, bukan kesalahanmu).
    Inilah alasan jasa/metode yang sukses selalu **booting ke Linux khusus**
    lebih dulu. (OS apa saja yang bisa menjalankan `tpm2`: lihat Lampiran B.)
 3. **Syarat 3 — Urusan "akta" (sertifikat), sesuai target pemeriksa.** EK baru
@@ -253,6 +377,160 @@ BitLocker dulu.**
   dan **tidak bisa dibatalkan.** Kalau ragu, jangan lakukan di mesin utama.
 - Penjelasan non-TPM lainnya ada di [PANDUAN-AWAM.md](PANDUAN-AWAM.md); gambaran
   teknis keseluruhan ada di [README.md](README.md).
+
+---
+
+## 10. Runtutan lengkap di Debian 13 (langkah demi langkah)
+
+Bagian ini menyatukan semuanya jadi **satu urutan jelas**, dari menyalakan PC
+sampai selesai. **Baca seluruhnya dulu** sebelum mulai, lalu pilih **salah satu**
+metode (A atau B), jangan dua-duanya.
+
+> **WAJIB BACA — ini penyebab PC "terkunci"/brick, bukan perintah tpm2-nya.**
+> Penyebab brick paling umum adalah **BitLocker**. Begitu TPM di-clear/diubah,
+> kunci BitLocker lama hangus; Windows akan minta **recovery key 48 digit**.
+> Tanpa key itu, data di hardisk bisa **terkunci selamanya.** Maka Langkah 0 di
+> bawah (amankan recovery key) itu **wajib**, bukan opsional. Idealnya pakai
+> **PC/SSD percobaan**, bukan mesin utama.
+
+### Langkah 0 — Siapkan dulu (di Windows, SEBELUM menyentuh TPM)
+
+1. Buka **Command Prompt sebagai admin**, cek enkripsi:
+
+   ```
+   manage-bde -status
+   ```
+
+   Kalau ada drive dengan "Protection On" / "Percentage Encrypted: 100%", berarti
+   BitLocker/Device Encryption aktif.
+2. **Ambil dan simpan recovery key** (simpan di HP atau flashdisk lain — JANGAN
+   cuma di PC ini):
+   - Cara termudah: buka `https://account.microsoft.com/devices/recoverykey`
+     (login akun Microsoft yang sama dengan PC), atau
+   - Lewat perintah: `manage-bde -protectors -get C:` lalu catat "Recovery
+     Password" yang 48 digit.
+3. **Suspend BitLocker** supaya nanti tidak langsung minta key:
+
+   ```
+   manage-bde -protectors -disable C: -RebootCount 0
+   ```
+
+   (`-RebootCount 0` = tetap ter-suspend sampai kamu nyalakan lagi, walau reboot
+   berkali-kali.)
+4. Buat **USB Debian 13**: tulis file ISO-nya ke flashdisk pakai Rufus atau
+   Etcher. (Install tpm2-tools-nya nanti di Langkah 2.)
+
+### Langkah 1 — Clear TPM lewat BIOS, lalu boot ke Debian
+
+1. Restart → masuk **BIOS/UEFI** (biasanya tekan Del atau F2 saat booting).
+2. Cari menu **Trusted Computing** / **Security** → set
+   **"Pending Operation" = "TPM Clear"** (kadang namanya "Clear TPM"). Ini mereset
+   TPM lewat jalur firmware dan mengosongkan semua kunci auth.
+3. Set **USB sebagai urutan boot pertama**, lalu Save & Exit.
+4. **PENTING: boot LANGSUNG ke Debian, jangan ke Windows.** Kalau Windows menyala
+   duluan, ia merebut TPM lagi (pasang kunci baru + re-seal BitLocker) dan kamu
+   harus mengulang dari Langkah 1.
+
+### Langkah 2 — Di Debian: login, jadi root, pasang tpm2-tools
+
+Setelah masuk Debian, buka Terminal dan ketik berurutan:
+
+```
+sudo su
+apt update
+apt install -y tpm2-tools openssl
+ls -l /dev/tpm*
+```
+
+- `sudo su` → jadi root (semua perintah `tpm2_*` butuh hak root).
+- `apt update` lalu `apt install ...` → memasang alatnya.
+- `ls -l /dev/tpm*` → **harus** muncul `/dev/tpm0` dan/atau `/dev/tpmrm0`. Kalau
+  kosong/error, TPM mati di BIOS → nyalakan dulu (PTT/fTPM).
+
+Sampai sini **sama untuk Metode A maupun B.** Sekarang pilih **SATU**:
+
+### Langkah 3A — Metode A (CLEAR): cuma ganti isi laci, EK tetap
+
+```
+tpm2_clear
+tpm2_createprimary -C o -g sha256 -G rsa -c primary.ctx
+tpm2_evictcontrol -C o -c primary.ctx 0x81010001
+```
+
+Baris per baris:
+
+- `tpm2_clear` → reset TPM dari sisi Linux (mengulang kerja BIOS; aman karena
+  kunci auth sudah kosong). Mengaduk **benih storage** saja.
+- `tpm2_createprimary -C o -g sha256 -G rsa -c primary.ctx` → bikin "gembok"
+  (kunci storage) baru. `-C o` = hierarki owner/storage; `-G rsa` = tipe RSA
+  (biar menyerupai EK). Hasilnya disimpan ke file `primary.ctx`.
+- `tpm2_evictcontrol -C o -c primary.ctx 0x81010001` → **tempel** gembok itu
+  permanen di laci `0x81010001`. Harus muncul tulisan `persisted`.
+
+Hasil: pembaca laci `0x81010001` kini melihat kunci yang berbeda. **EK (nomor
+rangka asli) TIDAK berubah.** Berhenti di sini kalau cuma itu yang kamu mau,
+lalu lanjut ke Langkah 4.
+
+### Langkah 3B — Metode B (CHANGEEPS): benar-benar ganti EK
+
+> **Jangan jalankan Langkah 3A dulu** — akan bentrok di laci `0x81010001`
+> (lihat Bagian 3). Dan ingat kotak firmware: di sebagian board perintah pertama
+> di bawah bisa **gagal** karena izin platform dikunci firmware — itu wajar,
+> bukan salahmu, dan di board itu Metode B memang tidak bisa.
+
+```
+tpm2_changeeps
+tpm2_createek -c 0x81010001 -G rsa -u ek.pub
+```
+
+Baris per baris:
+
+- `tpm2_changeeps` → mengaduk **benih endorsement** baru. **Sejak sini EK lama
+  benar-benar berganti.** Kalau keluar error soal *platform authorization* /
+  *hierarchy*, berarti firmware board-mu mengunci izin platform → metode ini
+  tidak bisa jalan di board itu (itu perilaku firmware, bukan kesalahanmu).
+- `tpm2_createek -c 0x81010001 -G rsa -u ek.pub` → mencetak EK **baru** (turunan
+  benih baru) dan menaruhnya di laci `0x81010001`. `-u ek.pub` menyimpan bagian
+  publiknya ke file, untuk kamu periksa.
+  - Kalau muncul error "handle sudah terisi" (karena pernah menjalankan Langkah
+    3A): kosongkan dulu lacinya dengan `tpm2_evictcontrol -C o -c 0x81010001`,
+    baru ulangi perintah `tpm2_createek` di atas.
+- (Opsional) urusan sertifikat: lihat Bagian 4 — ingat akta baru **tidak**
+  bertanda tangan pabrik asli.
+
+### Langkah 4 — Selesai dan kembali ke Windows
+
+1. Matikan Debian: ketik `poweroff`. Cabut USB.
+2. Nyalakan PC, masuk Windows.
+3. BitLocker mungkin minta **recovery key 48 digit** sekali (karena TPM berubah)
+   → masukkan key yang tadi kamu simpan di Langkah 0.
+4. Nyalakan lagi proteksi BitLocker:
+
+   ```
+   manage-bde -protectors -enable C:
+   ```
+
+5. Cek hasil: buka `tpm.msc` → Status harus **"The TPM is ready for use."**
+
+### Soal handle `0x81010001` — alamat, bukan nilai yang diacak
+
+Anggap `0x81010001` itu **nomor alamat/laci**, bukan isinya. Ia cuma menandai
+*di mana* sebuah kunci disimpan di dalam TPM, bukan *kunci apa*-nya.
+
+- **Kenapa harus `0x81010001`?** Karena itu **alamat baku (konvensi TCG)** tempat
+  **EK RSA** biasa "tinggal". Program pemeriksa membaca EK dengan melihat alamat
+  ini. Kalau kamu taruh kunci di alamat acak lain, pemeriksa yang mengintip
+  `0x81010001` tidak akan menemukannya. (EK tipe ECC pakai alamat `0x81010002`.)
+- **Bisa diacak?** **Alamatnya tidak** — ia memang harus `0x81010001` supaya
+  pembaca menemukannya. Yang **berubah/baru** itu **isinya** (kunci EK), dan itu
+  datang dari benih endorsement yang diacak oleh `tpm2_changeeps`. Jadi: **alamat
+  tetap, isi yang baru.**
+- Analogi: kamu tidak mengganti nomor rumah biar terlihat beda; kamu mengganti
+  penghuninya. Nomornya tetap `0x81010001` supaya tamu (pemeriksa) datang ke
+  pintu yang benar.
+- Secara teknis TPM punya banyak alamat persistent (kira-kira rentang
+  `0x81000000`–`0x81FFFFFF`), dan kamu BISA menaruh kunci di alamat lain — tapi
+  itu untuk keperluan lain, bukan untuk "menjadi EK" di mata pemeriksa.
 
 ---
 
