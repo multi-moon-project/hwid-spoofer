@@ -417,8 +417,32 @@ metode (A atau B), jangan dua-duanya.
 
    (`-RebootCount 0` = tetap ter-suspend sampai kamu nyalakan lagi, walau reboot
    berkali-kali.)
-4. Buat **USB Debian 13**: tulis file ISO-nya ke flashdisk pakai Rufus atau
-   Etcher. (Install tpm2-tools-nya nanti di Langkah 2.)
+4. Buat **USB Debian versi LIVE** — **bukan** installer (ini penting, lihat kotak
+   di bawah). Tulis ISO-nya ke flashdisk pakai Rufus atau Etcher (skema **GPT**),
+   dan **verifikasi checksum-nya** dulu. tpm2-tools-nya dipasang nanti di Langkah 2
+   — masuk ke RAM, **tidak menyentuh hardisk**.
+
+Link download resmi (dicek 2026-12-12):
+
+- **Debian Live (amd64)** — folder yang selalu berisi versi terbaru:
+  `https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/` — pilih
+  satu edisi, misalnya `debian-live-13.8.0-amd64-xfce.iso` (ringan, ~3,6 GB) atau
+  `debian-live-13.8.0-amd64-gnome.iso`. Checksum ada di file `SHA256SUMS` dalam
+  folder yang sama; cara verifikasinya: `https://www.debian.org/CD/verify`.
+- **Linux Mint (paling gampang untuk pemula)** —
+  `https://linuxmint.com/download.php` (versi stabil terbaru Mint 22.3; pilih
+  edisi **Cinnamon**). USB-nya otomatis boot ke desktop Live. Verifikasi lewat
+  file `sha256sum.txt` di halaman unduhannya.
+
+> **JANGAN pakai image "installer" — itu yang bisa menghapus Windows.** Kamu
+> **tidak perlu meng-install** Debian; cukup **menjalankannya dari USB (mode
+> Live)**, dan mode Live **tidak menyentuh hardisk sama sekali** sehingga Windows
+> aman. Kalau saat booting USB menunya hanya menampilkan *"Install" / "Graphical
+> install" / "Advanced options" / "Install with speech synthesis"* (tanpa pilihan
+> *Live*), berarti itu **image installer yang salah** → **matikan saja PC** (belum
+> ada yang berubah di hardisk), unduh image **Live** di atas, lalu ulangi.
+> Alternatif paling gampang untuk pemula: **Linux Mint** — USB-nya otomatis boot ke
+> desktop Live ("Try") tanpa meng-install.
 
 ### Langkah 1 — Clear TPM lewat BIOS, lalu boot ke Debian
 
@@ -427,9 +451,12 @@ metode (A atau B), jangan dua-duanya.
    **"Pending Operation" = "TPM Clear"** (kadang namanya "Clear TPM"). Ini mereset
    TPM lewat jalur firmware dan mengosongkan semua kunci auth.
 3. Set **USB sebagai urutan boot pertama**, lalu Save & Exit.
-4. **PENTING: boot LANGSUNG ke Debian, jangan ke Windows.** Kalau Windows menyala
-   duluan, ia merebut TPM lagi (pasang kunci baru + re-seal BitLocker) dan kamu
-   harus mengulang dari Langkah 1.
+4. Boot dari USB. Di menunya, pilih entri **"Debian GNU/Linux Live"** — yang masuk
+   ke desktop **tanpa meng-install**; **jangan** pilih "Install" atau "Graphical
+   install". (Di Linux Mint: pilih **"Start Linux Mint"**.)
+5. **PENTING: boot LANGSUNG ke USB/Linux, jangan ke Windows.** Kalau Windows
+   menyala duluan, ia merebut TPM lagi (pasang kunci baru + re-seal BitLocker) dan
+   kamu harus mengulang dari Langkah 1.
 
 ### Langkah 2 — Di Debian: login, jadi root, pasang tpm2-tools
 
@@ -443,7 +470,9 @@ ls -l /dev/tpm*
 ```
 
 - `sudo su` → jadi root (semua perintah `tpm2_*` butuh hak root).
-- `apt update` lalu `apt install ...` → memasang alatnya.
+- `apt update` lalu `apt install ...` → memasang alatnya (**butuh koneksi
+  internet**; kalau di Debian Live paketnya tak ketemu, **Linux Mint** paling
+  mulus karena apt-nya langsung ke repo internet).
 - `ls -l /dev/tpm*` → **harus** muncul `/dev/tpm0` dan/atau `/dev/tpmrm0`. Kalau
   kosong/error, TPM mati di BIOS → nyalakan dulu (PTT/fTPM).
 
