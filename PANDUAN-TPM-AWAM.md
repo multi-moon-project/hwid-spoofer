@@ -566,6 +566,30 @@ Baris per baris:
 - (Opsional) urusan sertifikat: lihat Bagian 4 — ingat akta baru **tidak**
   bertanda tangan pabrik asli.
 
+### Kalau `tpm2_changeeps` gagal: `0x9A2` authorization failure
+
+Kalau muncul `ERROR: ... Esys_ChangeEPS(0x9A2) ... authorization failure`, artinya
+**izin platform tidak terbuka** — firmware board-mu memasang kunci rahasia untuk
+hierarki platform saat boot. Ini persis kasus firmware yang disebut di atas, dan
+**bukan salah ketikmu**. Urutan yang bisa dicoba:
+
+1. **Pastikan kamu sudah lewat Langkah 0 dan 1**, bukan langsung boot Linux lalu
+   mengetik perintah. Khususnya lakukan **BIOS "TPM Clear"** lalu **boot langsung
+   ke Linux** — pada sebagian board, izin platform kosong tepat setelah clear.
+   (Dan **amankan recovery key BitLocker dulu** sebelum clear, Langkah 0, supaya
+   Windows tidak terkunci.)
+2. **Jangan biarkan Windows menyala** di antara BIOS clear dan percobaan ini; kalau
+   Windows sempat jalan, ia mengubah state TPM lagi.
+3. **Kalau tetap `0x9A2`:** firmware board/mesin ini memang **mengunci hierarki
+   platform**, sehingga **Metode B (ganti EK) tidak bisa di mesin ini** — ini di
+   luar kendali tpm2-tools, dan jadi alasan ganti EK sering butuh jasa spesialis
+   yang tahu board mana yang bisa. **Metode A tetap jalan** (untuk pemeriksa yang
+   membaca laci).
+
+Catatan perintah: jalankan `tpm2_readpublic ...` dan `sha256sum ...` sebagai **dua
+baris perintah terpisah**. Kalau ditulis dalam satu baris, `tpm2_readpublic` akan
+menolak dengan *"Got arguments but the tool takes no arguments"*.
+
 ### Langkah 3C — Cek apakah EK berubah (SESUDAH)
 
 Masih di Debian, ambil lagi sidik jari EK lalu bandingkan dengan yang tadi:
