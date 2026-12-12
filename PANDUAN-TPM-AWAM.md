@@ -447,7 +447,39 @@ ls -l /dev/tpm*
 - `ls -l /dev/tpm*` → **harus** muncul `/dev/tpm0` dan/atau `/dev/tpmrm0`. Kalau
   kosong/error, TPM mati di BIOS → nyalakan dulu (PTT/fTPM).
 
-Sampai sini **sama untuk Metode A maupun B.** Sekarang pilih **SATU**:
+Sampai sini **sama untuk Metode A maupun B.** Tapi sebelum mengubah apa pun,
+**rekam dulu kondisi EK sekarang** (Langkah 2b) agar nanti bisa dibandingkan.
+
+### Langkah 2b — Backup dan catat nilai EK (SEBELUM diubah)
+
+Langkah ini **read-only** (cuma membaca), jadi aman dan tidak mengubah apa pun.
+Tujuannya: punya "sidik jari" EK sekarang untuk dibandingkan setelah selesai.
+(Ingat: BIOS clear di Langkah 1 **tidak** mengubah EK, jadi yang kamu rekam di
+sini masih EK asli.)
+
+```
+sudo tpm2_getcap properties-fixed > tpm_info_sebelum.txt
+sudo tpm2_getcap handles-persistent > handles_sebelum.txt
+sudo tpm2_createek -c ek_sebelum.ctx -G rsa
+sudo tpm2_readpublic -c ek_sebelum.ctx -f pem -o ek_sebelum.pem
+sha256sum ek_sebelum.pem
+```
+
+Baris per baris:
+
+- `tpm2_getcap properties-fixed` → info tetap TPM (merek, versi firmware),
+  disimpan ke file sebagai patokan.
+- `tpm2_getcap handles-persistent` → daftar "laci" yang terisi (lihat apakah
+  `0x81010001` sudah ada isinya).
+- `tpm2_createek -c ek_sebelum.ctx -G rsa` → **membentuk EK yang berlaku sekarang**
+  ke file sementara (`ek_sebelum.ctx`), **tanpa** menempelkannya ke laci
+  `0x81010001` — jadi tidak mengubah keadaan.
+- `tpm2_readpublic ... -o ek_sebelum.pem` → menyimpan kunci publik EK itu dalam
+  bentuk teks (PEM).
+- `sha256sum ek_sebelum.pem` → mencetak **"sidik jari" EK** (satu baris hex).
+  **Catat/foto angka ini**, dan salin semua file `*_sebelum.*` ke flashdisk lain.
+
+Setelah backup aman, barulah pilih **SATU** metode:
 
 ### Langkah 3A — Metode A (CLEAR): cuma ganti isi laci, EK tetap
 
@@ -498,6 +530,33 @@ Baris per baris:
 - (Opsional) urusan sertifikat: lihat Bagian 4 — ingat akta baru **tidak**
   bertanda tangan pabrik asli.
 
+### Langkah 3C — Cek apakah EK berubah (SESUDAH)
+
+Masih di Debian, ambil lagi sidik jari EK lalu bandingkan dengan yang tadi:
+
+```
+sudo tpm2_createek -c ek_sesudah.ctx -G rsa
+sudo tpm2_readpublic -c ek_sesudah.ctx -f pem -o ek_sesudah.pem
+sha256sum ek_sebelum.pem ek_sesudah.pem
+```
+
+Perhatikan dua angka sha256 yang keluar:
+
+- **Dua angka BERBEDA** → EK benar-benar berganti. **Metode B berhasil.**
+- **Dua angka SAMA** → EK tidak berubah (ini yang terjadi pada **Metode A**).
+
+Mau lihat apa yang sekarang menghuni laci `0x81010001`? Jalankan:
+
+```
+sudo tpm2_readpublic -c 0x81010001 -f pem
+```
+
+- Setelah **Metode A**: isi laci ini = kunci storage (beda dari EK), **tapi**
+  sidik jari EK (`ek_sesudah.pem`) tetap **sama** dengan sebelumnya → bukti A cuma
+  menimpa laci, EK asli utuh.
+- Setelah **Metode B**: isi laci ini = EK baru, **dan** sidik jari EK berubah →
+  bukti EK betul-betul ganti.
+
 ### Langkah 4 — Selesai dan kembali ke Windows
 
 1. Matikan Debian: ketik `poweroff`. Cabut USB.
@@ -531,6 +590,53 @@ Anggap `0x81010001` itu **nomor alamat/laci**, bukan isinya. Ia cuma menandai
 - Secara teknis TPM punya banyak alamat persistent (kira-kira rentang
   `0x81000000`–`0x81FFFFFF`), dan kamu BISA menaruh kunci di alamat lain — tapi
   itu untuk keperluan lain, bukan untuk "menjadi EK" di mata pemeriksa.
+
+### Kenapa komunitas malah memilih Metode A, dan apakah mereka salah
+
+Pertanyaan bagus. Jawabannya: **komunitas tidak "salah" — mereka memilih jalan
+yang lebih gampang dan lebih tahan banting**, karena untuk sasaran mereka itu
+sudah cukup. Tiga alasannya:
+
+1. **Metode A jalan di hampir semua PC; Metode B sering gagal.** Metode A cuma
+   butuh kunci lockout/owner yang sudah dikosongkan BIOS clear — nyaris selalu
+   berhasil. Metode B butuh **izin platform**, yang (seperti sudah dibahas) sering
+   **dikunci firmware** sehingga gagal di banyak board. Untuk tutorial massal ke
+   ribuan orang dengan hardware beragam, A yang "pokoknya jalan" lebih aman
+   dipilih.
+2. **Untuk sasaran mereka, A sudah cukup.** Banyak pemeriksa HWID cuma membaca
+   kunci di laci `0x81010001`, tidak memverifikasi sertifikat pabrik sampai akar.
+   Menimpa laci itu (Metode A) sudah membuat pemeriksa seperti itu melihat "mesin
+   baru". Jadi A menyelesaikan tujuan praktis mereka tanpa ribet.
+3. **A lebih kecil risikonya** — tidak mengutak-atik hierarki endorsement dan
+   lebih kecil peluang meninggalkan TPM dalam keadaan aneh.
+
+**Lalu kapan mereka keliru?** Hanya kalau mereka **mengklaim "ini mengganti EK /
+serial TPM-mu".** Itu tidak benar — Metode A tidak pernah menyentuh EK. Jadi
+melawan pemeriksa yang membaca **EK asli** (atau attestation penuh), Metode A
+**gagal**, dan hanya Metode B yang berhasil.
+
+**Bukti langsung dari kode repo** — kenapa hanya B yang benar-benar ganti EK:
+
+- **Metode A tidak pernah menyentuh EK:**
+  - `Clear.c` (kode referensi TPM 2.0): `TPM2_Clear` cuma mengacak ulang benih
+    **storage** (`CryptGenerateRandom(PRIMARY_SEED_SIZE, gp.SPSeed.t.buffer)`);
+    menyisir seluruh fungsi, **nol** baris yang menyentuh benih endorsement.
+  - `man tpm2_createprimary` + `man tpm2_evictcontrol`: `-C o` = `TPM_RH_OWNER`
+    (hierarki owner/storage), **bukan** endorsement — jadi gembok yang dibuat lalu
+    ditempel di `0x81010001` itu kunci storage, bukan EK.
+- **Hanya Metode B yang mengganti EK:**
+  - `lib/tpm2.c`: `tpm2_changeeps` memanggil
+    `Esys_ChangeEPS(ectx, ESYS_TR_RH_PLATFORM, ...)` — mengganti **benih
+    endorsement (EPS)**.
+  - `tpm2_createek.c`: EK dibuat sebagai primary di `TPM2_RH_ENDORSEMENT`, yaitu
+    **diturunkan dari benih endorsement**; ganti benih itu lewat `changeeps` →
+    EK ikut berganti.
+
+Kesimpulan jujur: **kalau tujuanmu benar-benar mengganti EK, Metode B
+satu-satunya yang melakukannya** (terbukti dari kode). Metode A bukan "salah" —
+ia alat untuk tujuan yang lebih ringan dan lebih portabel, tapi memang **bukan**
+pengganti EK. Cara paling pasti membuktikannya: bandingkan sidik jari EK di
+Langkah 2b vs 3C.
 
 ---
 
